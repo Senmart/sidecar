@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
+  "name": "Sidecar",
+  "version": "0.3.0",
+  "description": "白名单陪逛辅助插件：自动感知网页内容，通过标准接口调用自然表达人设核心，提供第一人称反应与一键填框。",
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "activeTab",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "打开 Sidecar 陪逛侧边栏"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
