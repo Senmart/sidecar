@@ -1,0 +1,365 @@
+(() => {
+  const DEFAULT_WHITELIST = ["xiaohongshu.com", "bilibili.com", "x.com", "twitter.com"];
+  let settings = {
+    whitelist: DEFAULT_WHITELIST,
+    autoSense: true,
+    dwellMs: 3000
+  };
+  let isWhitelisted = false;
+  let observer = null;
+  let mutationObserver = null;
+  let dwellTimers = new Map();
+  let seenHashes = new Set();
+  let lastTriggeredEl = null;
+
+  function matchesWhitelist(hostname, list) {
+    const cleanHost = (hostname || "").toLowerCase();
+    return (list || []).some((domain) => {
+      const d = domain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+      if (!d) return false;
+      return cleanHost === d || cleanHost.endsWith("." + d);
+    });
+  }
+
+  function simpleHash(str) {
+    let h = 0;
+    for (let i = 0; i < str.length; i++) {
+      h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+    }
+    return String(h);
+  }
+
+  function cleanText(str, maxLen = 650) {
+    return (str || "").replace(/\s+/g, " ").trim().slice(0, maxLen);
+  }
+
+  function detectSite() {
+    const h = location.hostname.toLowerCase();
+    if (h.includes("xiaohongshu.com")) return "xiaohongshu";
+    if (h.includes("bilibili.com")) return "bilibili";
+    if (h.includes("x.com") || h.includes("twitter.com")) return "x";
+    return h;
+  }
+
+  function getTargetSelectors(site) {
+    if (site === "xiaohongshu") {
+      return ".comment-item, .note-content, #detail-desc, .note-item, section.note-item";
+    }
+    if (site === "bilibili") {
+      return ".reply-item, .list-item, .bili-dyn-item, bili-comment-renderer, .comment-item";
+    }
+    if (site === "x") {
+      return 'article[data-testid="tweet"]';
+    }
+    return "article, .comment, .post, .feed-item";
+  }
+
+  function extractFromElement(el, site) {
+    if (!el) return null;
+    let author = "";
+    let authorUrl = "";
+    let text = "";
+    let parentText = "";
+
+    if (site === "xiaohongshu") {
+      const authorLink = el.querySelector('a[href*="/user/profile/"], .author-wrapper a, .name a');
+      const nameEl = authorLink || el.querySelector(".author-wrapper .name, .name, .username");
+      const titleEl = el.querySelector("#detail-title, .title");
+      const contentEl = el.querySelector("#detail-desc, .content, .desc, .note-text");
+      author = cleanText(nameEl ? nameEl.innerText : "", 60);
+      if (authorLink?.href) authorUrl = authorLink.href;
+      const titleText = cleanText(titleEl ? titleEl.innerText : "", 120);
+      const bodyText = cleanText(contentEl ? contentEl.innerText : el.innerText, 550);
+      text = titleText && !bodyText.includes(titleText) ? `${titleText}｜${bodyText}` : bodyText;
+    } else if (site === "bilibili") {
+      const authorLink = el.querySelector('a[href*="space.bilibili.com"]');
+      const nameEl = authorLink || el.querySelector(".user-name, .name, .bili-dyn-title__text");
+      const quoteEl = el.querySelector(".orginal-reply, .original-reply, .reply-quote, .quote");
+      const contentEl = el.querySelector(".reply-content, .content, .bili-rich-text, .text, .line-1");
+      author = cleanText(nameEl ? nameEl.innerText : "", 60);
+      if (authorLink?.href) authorUrl = authorLink.href;
+      parentText = cleanText(quoteEl ? quoteEl.innerText : "", 260);
+      text = cleanText(contentEl ? contentEl.innerText : el.innerText, 550);
+    } else if (site === "x") {
+      const userEl = el.querySelector('[data-testid="User-Name"]');
+      const authorLink = userEl ? userEl.querySelector("a[href]") : null;
+      const textEl = el.querySelector('[data-testid="tweetText"]');
+      author = cleanText(userEl ? userEl.innerText : "", 80);
+      if (authorLink?.href) authorUrl = authorLink.href;
+      text = cleanText(textEl ? textEl.innerText : el.innerText, 550);
+    } else {
+      text = cleanText(el.innerText, 550);
+    }
+
+    if (!text || text.length < 6) return null;
+
+    return {
+      site,
+      url: location.href,
+      title: cleanText(document.title, 120),
+      author: author || "未知作者",
+      authorUrl,
+      text,
+      parentText,
+      hash: simpleHash(`${site}|${author}|${text.slice(0, 160)}`),
+      timestamp: Date.now()
+    };
+  }
+
+  function sendContext(payload, triggerSource) {
+    if (!payload || !payload.text) return;
+    if (triggerSource === "auto" && seenHashes.has(payload.hash)) return;
+    seenHashes.add(payload.hash);
+    if (seenHashes.size > 300) {
+      const first = seenHashes.values().next().value;
+      seenHashes.delete(first);
+    }
+    chrome.runtime
+      .sendMessage({
+        type: "CONTEXT_DETECTED",
+        payload: { ...payload, triggerSource }
+      })
+      .catch(() => {});
+  }
+
+  function observeElements() {
+    if (!isWhitelisted || !settings.autoSense) return;
+    const site = detectSite();
+    const selector = getTargetSelectors(site);
+    if (!observer) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (!settings.autoSense || !isWhitelisted) return;
+          for (const entry of entries) {
+            const el = entry.target;
+            if (entry.isIntersecting && entry.intersectionRatio >= 0.45) {
+              if (!dwellTimers.has(el)) {
+                const timer = setTimeout(() => {
+                  dwellTimers.delete(el);
+                  const rect = el.getBoundingClientRect();
+                  const inCenter = rect.top >= -40 && rect.top <= window.innerHeight * 0.72;
+                  if (!inCenter) return;
+                  const payload = extractFromElement(el, site);
+                  if (payload && !seenHashes.has(payload.hash)) {
+                    lastTriggeredEl = el;
+                    sendContext(payload, "auto");
+                  }
+                }, Math.max(1000, Number(settings.dwellMs) || 3000));
+                dwellTimers.set(el, timer);
+              }
+            } else {
+              const timer = dwellTimers.get(el);
+              if (timer) {
+                clearTimeout(timer);
+                dwellTimers.delete(el);
+              }
+            }
+          }
+        },
+        { threshold: [0.45] }
+      );
+    }
+
+    document.querySelectorAll(selector).forEach((el) => {
+      if (!el.dataset.sidecarObserved) {
+        el.dataset.sidecarObserved = "1";
+        observer.observe(el);
+      }
+    });
+  }
+
+  function stopObserving() {
+    if (observer) {
+      observer.disconnect();
+      observer = null;
+    }
+    if (mutationObserver) {
+      mutationObserver.disconnect();
+      mutationObserver = null;
+    }
+    dwellTimers.forEach((t) => clearTimeout(t));
+    dwellTimers.clear();
+  }
+
+  function startObserving() {
+    stopObserving();
+    if (!isWhitelisted) return;
+    if (settings.autoSense) {
+      observeElements();
+      mutationObserver = new MutationObserver(() => observeElements());
+      mutationObserver.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  document.addEventListener("mouseup", () => {
+    if (!isWhitelisted) return;
+    const sel = window.getSelection();
+    const selectedText = cleanText(sel ? sel.toString() : "", 650);
+    if (selectedText.length < 6) return;
+    const site = detectSite();
+    const anchorEl = sel.anchorNode
+      ? sel.anchorNode.nodeType === 1
+        ? sel.anchorNode
+        : sel.anchorNode.parentElement
+      : null;
+    const container = anchorEl ? anchorEl.closest(getTargetSelectors(site)) : null;
+    const base = container ? extractFromElement(container, site) : null;
+    if (container) lastTriggeredEl = container;
+    sendContext(
+      {
+        site,
+        url: location.href,
+        title: cleanText(document.title, 120),
+        author: base ? base.author : "选中内容",
+        authorUrl: base ? base.authorUrl : "",
+        text: selectedText,
+        parentText: base ? base.parentText : "",
+        hash: simpleHash(`sel|${selectedText.slice(0, 160)}`),
+        timestamp: Date.now()
+      },
+      "selection"
+    );
+  });
+
+  function scanCurrentView() {
+    const site = detectSite();
+    const sel = cleanText(window.getSelection()?.toString() || "", 650);
+    if (sel.length >= 6) {
+      return {
+        site,
+        url: location.href,
+        title: cleanText(document.title, 120),
+        author: "当前选中内容",
+        authorUrl: "",
+        text: sel,
+        parentText: "",
+        hash: simpleHash(`manual-sel|${sel.slice(0, 160)}`),
+        timestamp: Date.now(),
+        triggerSource: "manual"
+      };
+    }
+
+    const candidates = Array.from(document.querySelectorAll(getTargetSelectors(site)));
+    const midY = window.innerHeight * 0.35;
+    let best = null;
+    let bestDist = Infinity;
+    for (const el of candidates) {
+      const r = el.getBoundingClientRect();
+      if (r.height < 24 || r.bottom < 0 || r.top > window.innerHeight) continue;
+      const dist = Math.abs(r.top - midY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = el;
+      }
+    }
+    if (best) {
+      lastTriggeredEl = best;
+      const extracted = extractFromElement(best, site);
+      if (extracted) return { ...extracted, triggerSource: "manual" };
+    }
+
+    const fallbackText = cleanText(document.body?.innerText || "", 650);
+    if (!fallbackText) return null;
+    return {
+      site,
+      url: location.href,
+      title: cleanText(document.title, 120),
+      author: "当前页面",
+      authorUrl: "",
+      text: fallbackText,
+      parentText: "",
+      hash: simpleHash(`page|${location.href}|${fallbackText.slice(0, 120)}`),
+      timestamp: Date.now(),
+      triggerSource: "manual"
+    };
+  }
+
+  function findReplyInput() {
+    const selectors = [
+      "#content-textarea",
+      ".comment-input textarea",
+      '[data-testid="tweetTextarea_0"]',
+      ".reply-box-textarea",
+      'textarea:not([disabled])',
+      '[contenteditable="true"][role="textbox"]',
+      '[contenteditable="true"]'
+    ];
+    const active = document.activeElement;
+    if (active && (active.tagName === "TEXTAREA" || active.isContentEditable)) {
+      return active;
+    }
+    if (lastTriggeredEl) {
+      for (const sel of selectors) {
+        const local = lastTriggeredEl.querySelector(sel);
+        if (local && local.offsetParent !== null) return local;
+      }
+    }
+    for (const sel of selectors) {
+      const list = Array.from(document.querySelectorAll(sel));
+      const visible = list.find((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 60 && r.height > 18 && r.top >= 0 && r.bottom <= window.innerHeight + 200;
+      });
+      if (visible) return visible;
+    }
+    return null;
+  }
+
+  function fillReplyBox(text) {
+    const input = findReplyInput();
+    if (!input) {
+      return { ok: false, reason: "未找到可见的评论或私信输入框，请先点开页面回复框再试。" };
+    }
+    input.focus();
+    if (input.tagName === "TEXTAREA" || input.tagName === "INPUT") {
+      const proto = Object.getPrototypeOf(input);
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) setter.call(input, text);
+      else input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (input.isContentEditable) {
+      document.execCommand("selectAll", false, null);
+      document.execCommand("insertText", false, text);
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    }
+    const prevOutline = input.style.outline;
+    input.style.outline = "2px solid #22c55e";
+    setTimeout(() => (input.style.outline = prevOutline), 1500);
+    return { ok: true };
+  }
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.type === "GET_PAGE_STATUS") {
+      sendResponse({ hostname: location.hostname, url: location.href, isWhitelisted, site: detectSite() });
+      return true;
+    }
+    if (msg.type === "SCAN_CURRENT_VIEW") {
+      const payload = scanCurrentView();
+      sendResponse(payload ? { ok: true, payload } : { ok: false, reason: "未提取到有效文本" });
+      return true;
+    }
+    if (msg.type === "FILL_REPLY_BOX") {
+      sendResponse(fillReplyBox(msg.text || ""));
+      return true;
+    }
+    return false;
+  });
+
+  async function init() {
+    const stored = await chrome.storage.local.get(["settings"]);
+    if (stored.settings) settings = { ...settings, ...stored.settings };
+    isWhitelisted = matchesWhitelist(location.hostname, settings.whitelist);
+    startObserving();
+  }
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.settings?.newValue) {
+      settings = { ...settings, ...changes.settings.newValue };
+      isWhitelisted = matchesWhitelist(location.hostname, settings.whitelist);
+      startObserving();
+    }
+  });
+
+  init();
+})();

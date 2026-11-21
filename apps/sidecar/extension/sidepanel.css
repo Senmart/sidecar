@@ -1,0 +1,161 @@
+:root {
+  --bg: #0f1115;
+  --panel: #171a21;
+  --border: #262b36;
+  --text: #e6e9ef;
+  --muted: #8b93a7;
+  --accent: #4f8cff;
+  --green: #22c55e;
+  --danger: #ef4444;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.topbar {
+  padding: 10px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.status-row, .controls-row, .btn-row, .toolbar, .context-meta, .outreach-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.controls-row { justify-content: flex-start; flex-wrap: wrap; }
+
+.pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #1f2430;
+  color: var(--muted);
+}
+
+.pill.ok { background: rgba(34, 197, 94, 0.15); color: #86efac; }
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tabs {
+  display: flex;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  padding: 8px 6px;
+  cursor: pointer;
+  font-size: 12px;
+  border-bottom: 2px solid transparent;
+}
+
+.tab.active { color: var(--text); border-bottom-color: var(--accent); }
+
+.badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #262b36;
+  color: var(--text);
+}
+
+main { padding: 10px 12px 24px; }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+
+.card, .persona-card, .lead-item {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 9px;
+}
+
+.persona-card.silent { opacity: 0.86; }
+.persona-name { font-weight: 600; margin-bottom: 4px; }
+.persona-line { margin: 3px 0; word-break: break-word; }
+.persona-line .lbl, .tag, .outreach-reason { color: var(--muted); font-size: 12px; }
+.quote { margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--border); color: var(--muted); font-size: 12px; }
+.ctx-body { margin-top: 6px; font-size: 12.5px; word-break: break-word; }
+
+.banner {
+  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+  color: var(--muted);
+}
+
+.banner.error { color: #fca5a5; border-color: rgba(239, 68, 68, 0.4); }
+.outreach-card { border-color: rgba(34, 197, 94, 0.45); }
+.outreach-title, .score-pill { color: #86efac; font-size: 12px; font-weight: 600; }
+
+textarea, input[type="text"], input[type="password"], input[type="number"], select {
+  width: 100%;
+  background: #101319;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+
+button {
+  cursor: pointer;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #1f2430;
+  color: var(--text);
+  font-size: 11.5px;
+  padding: 4px 8px;
+}
+
+.btn-primary-xs { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-xs.danger { color: #fca5a5; }
+.forced-toggle { background: none; border: none; padding: 0; color: var(--accent); font-size: 11.5px; }
+.calib-row { margin-top: 6px; display: flex; gap: 6px; justify-content: flex-end; }
+.form-group { margin-bottom: 10px; }
+.form-group label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+.hidden { display: none !important; }
+
+[hidden] { display: none !important; }
+button:disabled { cursor: default; opacity: 0.55; }
+.controls-row { margin-top: 3px; }
+#lead-list { margin-top: 9px; }
+#persona-options label { display: flex; gap: 7px; margin: 6px 0; }
+#context, #reason, .lead-item { overflow-wrap: anywhere; }
+#fields { margin: 0 0 10px; }
+#fields dt { color: var(--muted); }
+#fields dd { margin: 0 0 4px; }
+#draft { margin-bottom: 5px; resize: vertical; }
+a { color: #9abfff; }
+summary { cursor: pointer; }
