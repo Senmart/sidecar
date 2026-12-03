@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { generateExpression } from '../core/engine.mjs';
+import { ingestStyleText } from '../core/ingest.mjs';
+import { initMemoryStore, loadAllMemory } from '../core/memory.mjs';
 import { checkEgoBrowser } from './ego-client.mjs';
 import {
   CONTRACTS_PATH,
@@ -43,6 +47,7 @@ async function main() {
     const scenarios = loadScenarios();
     const personas = loadPersonas();
     const store = loadLeadsStore();
+    const memory = loadAllMemory();
     printJson({
       ok: ego.ok,
       node: process.version,
@@ -56,6 +61,12 @@ async function main() {
         profiles: (scenarios.targetProfiles || []).map((p) => p.id),
         personas: personas.filter((p) => p.enabled !== false).map((p) => p.name)
       },
+      memoryStore: {
+        dataDir: memory.paths.dataDir,
+        styleSamples: memory.styleCorpus.samples.length,
+        lorebookEntries: memory.lorebook.entries.length,
+        contacts: memory.contacts.contacts.length
+      },
       leadsStore: {
         visitedCount: store.visitedUrls.length,
         totalLeads: store.leads.length,
@@ -65,6 +76,57 @@ async function main() {
       }
     });
     process.exit(ego.ok ? 0 : 1);
+  }
+
+  if (command === 'init-memory') {
+    const result = initMemoryStore({ overwrite: Boolean(flags.overwrite) });
+    printJson({ ok: true, ...result });
+    return;
+  }
+
+  if (command === 'ingest-style') {
+    const rawText = flags.file
+      ? readFileSync(flags.file, 'utf8')
+      : (typeof flags.text === 'string' ? flags.text : '');
+    if (!rawText.trim()) throw new Error('请通过 --file <路径> 或 --text <文本> 提供待清洗语料。');
+    const tags = typeof flags.tags === 'string'
+      ? flags.tags.split(',').map((t) => t.trim()).filter(Boolean)
+      : [];
+    const result = ingestStyleText({
+      rawText,
+      channel: flags.channel || 'im',
+      source: flags.source || (flags.file ? 'file-import' : 'cli-input'),
+      tags
+    });
+    printJson({ ok: true, ...result });
+    return;
+  }
+
+  if (command === 'reply') {
+    const text = flags.file
+      ? readFileSync(flags.file, 'utf8')
+      : (typeof flags.text === 'string' ? flags.text : '');
+    if (!text.trim()) throw new Error('请通过 --text <内容> 或 --file <路径> 提供输入正文。');
+    const result = await generateExpression({
+      channel: flags.channel || 'comment',
+      text,
+      title: flags.title || '',
+      author: flags.author || '',
+      history: flags.history || '',
+      goal: flags.goal || '',
+      contactQuery: flags.contact || '',
+      personaId: flags.persona || 'me',
+      personas: loadPersonas(),
+      dryRun: Boolean(flags['dry-run']),
+      splitBubbles: flags['no-split'] ? false : true,
+      connection: {
+        endpoint: flags.endpoint,
+        key: flags.key,
+        model: flags.model
+      }
+    });
+    printJson(result);
+    return;
   }
 
   if (command === 'find') {
@@ -117,6 +179,9 @@ async function main() {
   process.stdout.write([
     'Sidecar × ego(lite) CLI',
     '  node runner/cli.mjs doctor',
+    '  node runner/cli.mjs init-memory [--overwrite]',
+    '  node runner/cli.mjs ingest-style --file <path> [--channel comment|im|email|article] [--tags a,b]',
+    '  node runner/cli.mjs reply --channel comment|im|email|article --text "<内容>" [--contact "<对象>"] [--dry-run]',
     '  node runner/cli.mjs find --keyword "一人公司 AI" [--profile xhs-partner] [--limit 10] [--collect-only] [--keep-space]',
     '  node runner/cli.mjs list [--status pending_review]',
     '  node runner/cli.mjs approve --id xhs-YYYYMMDD-001',
