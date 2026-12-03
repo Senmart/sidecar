@@ -8,7 +8,8 @@ export const SIDECAR_ROOT = resolve(__dirname, '..');
 export const SCENARIOS_PATH = resolve(SIDECAR_ROOT, 'config/scenarios.json');
 export const PERSONAS_PATH = resolve(SIDECAR_ROOT, 'config/personas.json');
 export const CONTRACTS_PATH = resolve(SIDECAR_ROOT, 'config/contracts.json');
-export const LEADS_PATH = resolve(SIDECAR_ROOT, 'data/leads.json');
+export const REPO_ROOT = resolve(SIDECAR_ROOT, '../..');
+export const LEADS_PATH = process.env.SIDECAR_LEADS_PATH || resolve(REPO_ROOT, 'data/sidecar/leads.json');
 
 export function readJson(filePath) {
   return JSON.parse(readFileSync(filePath, 'utf8'));
