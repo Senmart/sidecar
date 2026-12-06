@@ -20,6 +20,8 @@ test('ego-client detects risk and handoff signals', () => {
 
 test('scenarios loader resolves target profiles', () => {
   const scenarios = loadScenarios();
+  const defaultProfile = getTargetProfile(scenarios);
+  assert.equal(defaultProfile.id, 'xhs-young-peer');
   const leadProfile = getTargetProfile(scenarios, 'xhs-lead');
   assert.equal(leadProfile.id, 'xhs-lead');
   const partnerProfile = getTargetProfile(scenarios, 'xhs-partner');
