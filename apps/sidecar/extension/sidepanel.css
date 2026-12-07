@@ -56,7 +56,9 @@ details, #deskSettings p { color:var(--secondary); font-size:13px; }
 summary { cursor:pointer; }
 #deskSettings p { margin:8px 0; }
 a { color:LinkText; }
-.analysis-controls { margin:12px 0 9px; }
+.analysis-controls { margin:12px 0 9px; display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:6px; }
+.analysis-controls .toggle,.analysis-controls button { white-space:nowrap; }
+#replyHint { color:var(--secondary); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .scene-choice { display:flex; align-items:center; gap:6px; color:var(--secondary); font-size:12px; margin-top:6px; }
 .scene-choice select { width:auto; max-width:80%; }
 .add-persona { width:100%; border-style:dashed; }

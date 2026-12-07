@@ -25,8 +25,13 @@ function messageKey(rows) {
 }
 
 function banner(text, error = false) {
+  $("replyHint").textContent = $("replyHint").title = "";
   $("statusBanner").textContent = text;
   $("statusBanner").className = text ? "banner" + (error ? " error" : "") : "hidden";
+}
+function showReplyHint(text) {
+  banner("");
+  $("replyHint").textContent = $("replyHint").title = text;
 }
 function node(tag, text, className) {
   const el = document.createElement(tag);
@@ -249,7 +254,7 @@ function enqueue(card, previous, revision, automatic = false, change = null) {
   if (!isCurrent(card) || card.busy || !card.key) return;
   card.autoAt = null;
   card.busy = true;
-  card.status.textContent = "等待分析…";
+  card.status.textContent = revision ? "等待修订…" : "等待分析…";
   queue.push({card,previous,revision,automatic,change});
   updateControls(); drain();
 }
@@ -277,8 +282,8 @@ function stageReading(item) {
   const added = item.messages.filter(m=>m.role === "customer" && !known.has(m.id)).length;
   pendingReading = item;
   const outgoing = item.messages.at(-1)?.role === "staff";
-  banner(outgoing ? "我方已回复，当前分析保留。" :
-    added ? `收到 ${added} 条新来信，当前分析保留。` : "会话内容已更新，当前分析保留。");
+  if (outgoing) showReplyHint("我方已回复，当前分析保留。");
+  else banner(added ? `收到 ${added} 条新来信，当前分析保留。` : "会话内容已更新，当前分析保留。");
   for (const card of cards.values()) {
     // A matching outbound part is the only change that permits continuing the old draft.
     if (!card.result || card.busy || !outgoing ||
@@ -381,7 +386,7 @@ async function accept(ctx, force = false) {
     stageReading(item);
   } else {
     displayReading(item);
-    if (ctx.threadKey && item.messages.at(-1)?.role === "staff") banner("我方已回复，可按需手动分析。");
+    if (ctx.threadKey && item.messages.at(-1)?.role === "staff") showReplyHint("我方已回复，可按需手动分析。");
   }
 }
 async function refresh() {
@@ -425,27 +430,31 @@ async function refresh() {
 }
 async function analyze(item, previous, revision, change) {
   item.attempted = true;
-  item.status.textContent = revision ? "正在修订…" : "正在分析… ";
-  let timer;
-  if (!revision) {
-    const started = performance.now();
+  const started = performance.now();
+  const label = revision ? "正在修订… " : "正在分析… ";
+  const statuses = revision && item.revisionNotice ? [item.status,item.revisionNotice] : [item.status];
+  const counters = statuses.map(status => {
+    status.textContent = label;
     const elapsed = node("span");
     elapsed.setAttribute("role","timer");
     elapsed.setAttribute("aria-live","off");
-    item.status.append(elapsed);
-    timer = setInterval(() => {
-      if (!elapsed.isConnected) { clearInterval(timer); return; }
-      elapsed.textContent = String(Math.floor((performance.now() - started) / 1000));
-    },1000);
-  }
+    status.append(elapsed);
+    return elapsed;
+  });
+  const timer = setInterval(() => {
+    if (!counters.some(el => el.isConnected)) { clearInterval(timer); return; }
+    const seconds = String(Math.floor((performance.now() - started) / 1000));
+    for (const elapsed of counters) elapsed.textContent = seconds;
+  },1000);
   try {
     await flushEvents(cockpit);
     const delivered = revision && item.result ? replyParts(item.result).slice(0,item.result.sentParts || 0) : [];
     const pending = revision && item.result ? replyParts(item.result).slice(delivered.length) : [];
-    const payload = {messages:(item.deliveryReading?.messages || item.messages).map(({zh,...message}) => message), persona:item.persona,
+    const history = item.deliveryReading?.messages || item.messages;
+    const payload = {messages:history.map(({zh,...message}) => message), persona:item.persona,
       scene:item.scene.id, thread:threadOf(item), previous, revision, previousTarget:pending.map(p=>p.target).join("\n\n"),
       previousLanguage:revision ? item.result?.languageZh || "" : "", contactName:item.contactName || "",
-      incomingZh:item.messages.findLast(row=>row.role === "customer")?.zh || ""};
+      incomingZh:history.findLast(row=>row.role === "customer")?.zh || ""};
     let result;
     if (settings.provider === "codex" || item.scene.library) {
       result = await cockpit("reply",payload);
@@ -600,7 +609,7 @@ function render(item,r) {
     try {
       await queueEvent(change);
       if (!isCurrent(item)) { flushEvents(cockpit).catch(()=>{}); return; }
-      notice.textContent = "正在修订…";
+      notice.textContent = "等待修订…";
       enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
     } catch {
       submit.disabled = false;
