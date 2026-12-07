@@ -1,0 +1,58 @@
+// The Desk Telegram view marks incoming rows, quoted messages and translated text separately.
+globalThis.sidecarDesk = (() => {
+  function thread() {
+    return location.origin === "https://desk.example" && /^\/telegram\/[^/]+\/?$/.test(location.pathname)
+      ? location.pathname : "";
+  }
+
+  function pairButton() {
+    return [...document.querySelectorAll("button")].find(el => el.textContent.trim() === "授权此浏览器");
+  }
+
+  function read() {
+    const path = thread();
+    if (!path) return null;
+    const rows = document.querySelectorAll("[data-message-id].justify-start, [data-message-id].justify-end");
+    const messages = [];
+    let latestCustomer = null;
+    for (let i = rows.length - 1; i >= 0 && messages.length < 8; i--) {
+      const row = rows[i];
+      if (!row.getClientRects().length) continue;
+      const body = [...row.querySelectorAll(".whitespace-pre-wrap.break-words")].find(el =>
+        !el.closest('[role="button"], [title*="引用"], .line-clamp-2, [class~="group/zh"]')
+      );
+      if (!body) continue;
+      const copy = body.cloneNode(true);
+      copy.querySelectorAll(".float-right, button").forEach(el => el.remove());
+      copy.querySelectorAll("br").forEach(el => el.replaceWith("\n"));
+      const text = copy.textContent.trim().slice(0, 2400);
+      if (!text) continue;
+      const role = row.classList.contains("justify-start") ? "customer" : "staff";
+      messages.unshift({role, text});
+      if (role === "customer" && !latestCustomer) latestCustomer = {text, id:row.dataset.messageId};
+    }
+    if (latestCustomer) {
+      return {
+        site: "Example Desk", author: "客户消息", text: latestCustomer.text, messages,
+        hash: JSON.stringify([path, latestCustomer.id, rows[rows.length-1]?.dataset.messageId, messages]),
+        triggerSource: "manual", timestamp: Date.now()
+      };
+    }
+    return null;
+  }
+
+  function replyInput(context) {
+    const current = read();
+    if (!current || current.hash !== context?.hash) {
+      return { reason: "会话或客户消息已变化，请重新读取。" };
+    }
+    const inputs = [...document.querySelectorAll('textarea[placeholder^="以 "][placeholder$=" 回复…"]')].filter(el =>
+      el.getClientRects().length && !el.disabled && !el.readOnly
+    );
+    if (inputs.length !== 1) return { reason: "当前会话没有可用的 Telegram 回复框。" };
+    if (inputs[0].value.trim()) return { reason: "回复框已有草稿，请先处理现有内容。" };
+    return { input: inputs[0] };
+  }
+
+  return { thread, read, replyInput, pairButton };
+})();

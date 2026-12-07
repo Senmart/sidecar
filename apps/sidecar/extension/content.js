@@ -1,5 +1,6 @@
 (() => {
   const DEFAULT_WHITELIST = ["xiaohongshu.com", "bilibili.com", "x.com", "twitter.com"];
+  const desk = location.origin === "https://desk.example" ? globalThis.sidecarDesk : null;
   let settings = {
     whitelist: DEFAULT_WHITELIST,
     autoSense: true,
@@ -183,7 +184,7 @@
 
   function startObserving() {
     stopObserving();
-    if (!isWhitelisted) return;
+    if (!isWhitelisted || desk) return;
     if (settings.autoSense) {
       observeElements();
       mutationObserver = new MutationObserver(() => observeElements());
@@ -192,7 +193,7 @@
   }
 
   document.addEventListener("mouseup", () => {
-    if (!isWhitelisted) return;
+    if (!isWhitelisted || desk) return;
     const sel = window.getSelection();
     const selectedText = cleanText(sel ? sel.toString() : "", 650);
     if (selectedText.length < 6) return;
@@ -222,6 +223,7 @@
   });
 
   function scanCurrentView() {
+    if (desk) return desk.read();
     const site = detectSite();
     const sel = cleanText(window.getSelection()?.toString() || "", 650);
     if (sel.length >= 6) {
@@ -305,8 +307,11 @@
     return null;
   }
 
-  function fillReplyBox(text) {
-    const input = findReplyInput();
+  function fillReplyBox(text, context) {
+    if (Boolean(desk) !== (context?.site === "Example Desk")) return {ok:false, reason:"请重新读取当前页面。"};
+    const target = desk ? desk.replyInput(context) : {input:findReplyInput()};
+    if (target.reason) return {ok:false, reason:target.reason};
+    const input = target.input;
     if (!input) {
       return { ok: false, reason: "未找到可见的评论或私信输入框，请先点开页面回复框再试。" };
     }
@@ -331,16 +336,23 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === "GET_PAGE_STATUS") {
-      sendResponse({ hostname: location.hostname, url: location.href, isWhitelisted, site: detectSite() });
+      sendResponse({ hostname: location.hostname, url: location.href, isWhitelisted, site: detectSite(), thread: desk?.thread(), canPair: Boolean(desk?.pairButton()) });
       return true;
     }
+    if (msg.type === "PAIR_DESK" && desk) {
+      const button = desk.pairButton();
+      button?.click();
+      sendResponse({ok:Boolean(button)});
+      return false;
+    }
     if (msg.type === "SCAN_CURRENT_VIEW") {
+      if (!isWhitelisted) { sendResponse({ok:false, reason:"请先启用本站点。"}); return false; }
       const payload = scanCurrentView();
-      sendResponse(payload ? { ok: true, payload } : { ok: false, reason: "未提取到有效文本" });
+      sendResponse(payload ? { ok: true, payload } : { ok: false, reason: desk ? "请打开有客户文字消息的 Telegram 会话。" : "未提取到有效文本" });
       return true;
     }
     if (msg.type === "FILL_REPLY_BOX") {
-      sendResponse(fillReplyBox(msg.text || ""));
+      sendResponse(isWhitelisted ? fillReplyBox(msg.text || "", msg.context) : {ok:false, reason:"本站点尚未启用。"});
       return true;
     }
     return false;
@@ -349,14 +361,14 @@
   async function init() {
     const stored = await chrome.storage.local.get(["settings"]);
     if (stored.settings) settings = { ...settings, ...stored.settings };
-    isWhitelisted = matchesWhitelist(location.hostname, settings.whitelist);
+    isWhitelisted = Boolean(desk) || matchesWhitelist(location.hostname, settings.whitelist);
     startObserving();
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.settings?.newValue) {
       settings = { ...settings, ...changes.settings.newValue };
-      isWhitelisted = matchesWhitelist(location.hostname, settings.whitelist);
+      isWhitelisted = Boolean(desk) || matchesWhitelist(location.hostname, settings.whitelist);
       startObserving();
     }
   });

@@ -92,9 +92,9 @@ async function callLocalBridge(payload, settings) {
   return await res.json();
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "CONTEXT_DETECTED") {
-    chrome.storage.session.set({ latestContext: msg.payload }).catch(() => {});
+    chrome.storage.session.set({ latestContext: { ...msg.payload, tabId: sender.tab?.id } }).catch(() => {});
     return false;
   }
   if (msg.type === "ANALYZE_CONTEXT") {

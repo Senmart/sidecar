@@ -36,7 +36,18 @@ let personas = [...DEFAULT_PERSONAS];
 let calibrationLog = [];
 let currentContext = null;
 let currentHostname = "";
+let activeTabId = null;
+let activeUrl = "";
+let refreshSequence = 0;
 let analyzing = false;
+
+function resetContext() {
+  currentContext = null;
+  analyzing = false;
+  $("contextCard").classList.add("hidden");
+  $("reactionsContainer").replaceChildren();
+  $("cockpitLogin").classList.add("hidden");
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -50,7 +61,9 @@ async function loadState() {
   await refreshTabStatus();
 
   const session = await chrome.storage.session.get(["latestContext"]);
-  if (session.latestContext) handleIncomingContext(session.latestContext);
+  if (session.latestContext && session.latestContext.tabId === activeTabId && session.latestContext.url === activeUrl) {
+    handleIncomingContext(session.latestContext, activeTabId);
+  }
 }
 
 function syncUIWithState() {
@@ -81,18 +94,42 @@ async function getActiveTab() {
 }
 
 async function refreshTabStatus() {
+  const sequence = ++refreshSequence;
   const tab = await getActiveTab();
-  if (!tab?.id || !tab.url?.startsWith("http")) {
+  if (sequence !== refreshSequence) return;
+  const changed = activeTabId !== tab?.id || activeUrl !== tab?.url;
+  activeTabId = tab?.id;
+  activeUrl = tab?.url;
+  currentHostname = "";
+  const desk = activeUrl?.startsWith("https://desk.example/");
+  $("socialSettings").classList.toggle("hidden", Boolean(desk));
+  $("deskSettings").classList.toggle("hidden", !desk);
+  $("liveTab").textContent = desk ? "当前会话" : "陪逛反应";
+  $("contextTitle").textContent = desk ? "客户消息" : "当前页面";
+  $("scanNowBtn").textContent = desk ? "读取并起草" : "读取当前屏";
+  $("contextMeta").classList.toggle("hidden", Boolean(desk));
+  $("autoSenseControl").classList.toggle("hidden", Boolean(desk));
+  $("pairBtn").classList.add("hidden");
+  $("addWhitelistBtn").classList.add("hidden");
+  $("scanNowBtn").disabled = true;
+  if (changed) {
+    resetContext();
+    setBanner(desk ? "打开 Telegram 会话后，可读取最近一条客户文字消息。" : "停留、划选或手动读取当前内容。");
+  }
+  if (!tab?.id || !/^https?:/.test(activeUrl)) {
     $("sitePill").textContent = "非网页标签";
     $("sitePill").className = "pill muted";
-    $("addWhitelistBtn").classList.add("hidden");
     return;
   }
   try {
     const res = await chrome.tabs.sendMessage(tab.id, { type: "GET_PAGE_STATUS" });
+    if (sequence !== refreshSequence) return;
     currentHostname = res.hostname;
+    $("pairBtn").classList.toggle("hidden", !res.canPair);
+    $("scanNowBtn").disabled = !res.isWhitelisted || Boolean(desk && !res.thread);
+    if (res.canPair) setBanner("请在已登录 Desk 的 Chrome 中进入「设置 → 授权新设备」完成配对。");
     if (res.isWhitelisted) {
-      $("sitePill").textContent = `白名单已启用 · ${res.hostname}`;
+      $("sitePill").textContent = desk ? "Example Desk" : res.hostname;
       $("sitePill").className = "pill ok";
       $("addWhitelistBtn").classList.add("hidden");
     } else {
@@ -101,6 +138,7 @@ async function refreshTabStatus() {
       $("addWhitelistBtn").classList.remove("hidden");
     }
   } catch {
+    if (sequence !== refreshSequence) return;
     const host = new URL(tab.url).hostname;
     currentHostname = host;
     $("sitePill").textContent = `刷新页面后生效 · ${host}`;
@@ -214,35 +252,139 @@ async function logCalibration(reaction, verdict, btn) {
   btn.disabled = true;
 }
 
-async function handleIncomingContext(ctx) {
-  if (!ctx?.text) return;
+function renderDeskDraft(data) {
+  const draft = data?.draft;
+  if (typeof draft !== "string" || !draft.trim()) {
+    setBanner("没有生成可用的回复草稿，请重试。", "error");
+    return;
+  }
+  const card = document.createElement("section");
+  card.className = "persona-card";
+  const title = document.createElement("h2");
+  title.textContent = "回复草稿";
+  const body = document.createElement("p");
+  body.className = "draft";
+  body.textContent = draft;
+  const actions = document.createElement("div");
+  actions.className = "calib-row";
+  const fill = document.createElement("button");
+  fill.className = "btn-primary-xs";
+  fill.textContent = "填入回复框";
+  fill.onclick = () => fillReplyInActiveTab(draft);
+  const revise = document.createElement("button");
+  revise.textContent = "调整草稿";
+  const form = document.createElement("form");
+  form.className = "revision hidden";
+  const input = document.createElement("textarea");
+  input.setAttribute("aria-label", "修改要求");
+  input.placeholder = "希望怎样修改？";
+  input.maxLength = 600;
+  input.required = true;
+  const submit = document.createElement("button");
+  submit.textContent = "按要求重写";
+  form.append(input, submit);
+  revise.onclick = () => { form.classList.toggle("hidden"); if (!form.classList.contains("hidden")) input.focus(); };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const ctx = currentContext;
+    if (analyzing || !ctx || !input.value.trim()) return;
+    analyzing = true;
+    submit.disabled = true;
+    setBanner("Codex 正在调整草稿…");
+    try {
+      const data = await requestDeskDraft(ctx, draft, input.value.trim());
+      if (currentContext === ctx) { renderDeskDraft(data); setBanner(""); }
+    } catch (err) {
+      if (currentContext === ctx) showDraftError(err);
+    } finally {
+      if (currentContext === ctx) analyzing = false;
+      submit.disabled = false;
+    }
+  };
+  actions.append(revise, fill);
+  card.append(title, body);
+  if (data.meaning && data.meaning.trim() !== draft.trim()) {
+    const meaning = document.createElement("details");
+    const label = document.createElement("summary");
+    label.textContent = "中文释义";
+    const translation = document.createElement("p");
+    translation.textContent = data.meaning;
+    meaning.append(label, translation);
+    card.append(meaning);
+  }
+  card.append(actions, form);
+  $("reactionsContainer").replaceChildren(card);
+}
+
+async function requestDeskDraft(ctx, previous = "", revision = "") {
+  $("cockpitLogin").classList.add("hidden");
+  let response;
+  try {
+    response = await fetch("http://localhost:8790/api/sidecar/reply", {
+      method: "POST", credentials: "include", redirect: "error",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({messages:ctx.messages, previous, revision}),
+      signal: AbortSignal.timeout(120000)
+    });
+  } catch {
+    throw new Error("无法连接本机驾驶舱或请求超时，请检查服务后重试。");
+  }
+  if (response.status === 401) {
+    const err = new Error("请在当前浏览器登录本机驾驶舱，然后重新起草。");
+    err.needsLogin = true;
+    throw err;
+  }
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Codex 生成失败。");
+  return data;
+}
+
+function showDraftError(err) {
+  $("cockpitLogin").classList.toggle("hidden", !err.needsLogin);
+  setBanner(err.message, "error");
+}
+
+async function handleIncomingContext(ctx, tabId) {
+  if (!ctx?.text || tabId !== activeTabId) return;
   if (analyzing && currentContext?.hash === ctx.hash) return;
   currentContext = ctx;
   renderContext(ctx);
+  $("reactionsContainer").replaceChildren();
   analyzing = true;
-  setBanner("人设思考中...", "muted");
-
-  const res = await chrome.runtime.sendMessage({
-    type: "ANALYZE_CONTEXT",
-    payload: { context: ctx, personas, settings }
-  });
-  analyzing = false;
-
-  if (!res?.ok) {
-    setBanner(res?.error || "调用失败", "error");
-    return;
+  const desk = ctx.site === "Example Desk";
+  setBanner(desk ? "本机 Codex 正在起草回复…" : "人设思考中…");
+  try {
+    if (desk) {
+      const data = await requestDeskDraft(ctx);
+      if (currentContext === ctx) { setBanner(""); renderDeskDraft(data); }
+      return;
+    }
+    const res = await chrome.runtime.sendMessage({
+      type: "ANALYZE_CONTEXT", payload: {context:ctx, personas, settings}
+    });
+    if (currentContext !== ctx) return;
+    if (!res?.ok) throw new Error(res?.error || "调用失败");
+    setBanner("");
+    renderResult(res.data);
+  } catch (err) {
+    if (currentContext === ctx) showDraftError(err);
+  } finally {
+    if (currentContext === ctx) analyzing = false;
   }
-  setBanner("", "muted");
-  renderResult(res.data);
 }
 
 async function fillReplyInActiveTab(text) {
+  const context = currentContext;
   const tab = await getActiveTab();
-  if (!tab?.id) return;
+  if (!tab?.id || !context || tab.id !== activeTabId || tab.url !== activeUrl || currentContext !== context) {
+    setBanner("标签页已变化，请重新读取。", "error");
+    return;
+  }
   try {
-    const res = await chrome.tabs.sendMessage(tab.id, { type: "FILL_REPLY_BOX", text });
+    const res = await chrome.tabs.sendMessage(tab.id, {type:"FILL_REPLY_BOX", text,
+      context:{site:context.site, hash:context.hash}});
     if (!res?.ok) setBanner(res?.reason || "填框失败", "error");
-    else setBanner("已填入页面回复框，请确认后手动发送。", "muted");
+    else setBanner("已填入回复框，可在页面核对后发送。");
   } catch {
     setBanner("无法连接到当前页面，请刷新页面后重试。", "error");
   }
@@ -294,13 +436,22 @@ $("addWhitelistBtn").addEventListener("click", async () => {
   }
 });
 
+$("pairBtn").addEventListener("click", async () => {
+  const tab = await getActiveTab();
+  if (tab?.url?.startsWith("https://desk.example/")) {
+    await chrome.tabs.sendMessage(tab.id, {type:"PAIR_DESK"});
+    await refreshTabStatus();
+  }
+});
+
 $("scanNowBtn").addEventListener("click", async () => {
   const tab = await getActiveTab();
   if (!tab?.id) return;
   try {
     const res = await chrome.tabs.sendMessage(tab.id, { type: "SCAN_CURRENT_VIEW" });
-    if (res?.ok) handleIncomingContext(res.payload);
-    else setBanner(res?.reason || "当前屏幕未识别到内容", "error");
+    if (tab.id !== activeTabId || tab.url !== activeUrl) return;
+    if (res?.ok) handleIncomingContext(res.payload, tab.id);
+    else { resetContext(); setBanner(res?.reason || "当前屏幕未识别到内容", "error"); }
   } catch {
     setBanner("无法读取当前页面，请刷新网页后再试。", "error");
   }
@@ -345,13 +496,13 @@ $("exportCalibBtn").addEventListener("click", () => {
   downloadFile(`sidecar-calibration-${Date.now()}.md`, md || "暂无校准记录", "text/markdown");
 });
 
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.type === "CONTEXT_DETECTED") handleIncomingContext(msg.payload);
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg.type === "CONTEXT_DETECTED" && sender.tab?.url === activeUrl) handleIncomingContext(msg.payload, sender.tab.id);
 });
 
 chrome.tabs.onActivated.addListener(refreshTabStatus);
 chrome.tabs.onUpdated.addListener((_id, info) => {
-  if (info.status === "complete") refreshTabStatus();
+  if (_id === activeTabId && (info.url || info.status === "complete")) refreshTabStatus();
 });
 
 loadState();
