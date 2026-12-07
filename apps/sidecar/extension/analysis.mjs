@@ -36,7 +36,7 @@ export function endpointFor(value) {
   return url;
 }
 
-export async function analyze(connection, context, personas, scenario, goal, signal) {
+export async function analyze(connection, context, personas, scenario, goal, signal, writingFeedback = {}) {
   const url = endpointFor(connection.endpoint);
   const headers = { 'Content-Type': 'application/json' };
   if (connection.key) headers.Authorization = 'Bearer ' + connection.key;
@@ -60,7 +60,7 @@ export async function analyze(connection, context, personas, scenario, goal, sig
     body: JSON.stringify({
       model: connection.model,
       messages: [{ role: 'system', content: prompt }, {
-        role: 'user', content: JSON.stringify({ personas, scenario, goal: tidy(goal, 350), context: sanitized })
+        role: 'user', content: JSON.stringify({ personas, scenario, writingFeedback, goal: tidy(goal, 350), context: sanitized })
       }]
     })
   });

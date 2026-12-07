@@ -9,6 +9,7 @@ function buildPersonaPrompt(conversation) {
     "finalZh 是最终中文正文，targetText 是等义的对方语言正文，languageZh 是目标语种中文名称。",
     conversation.revision ? "当前任务是改稿。按 revision 编辑 previous 和 previousTarget，必须返回修订后的双语正文；沿用原目标语，除非明确要求换语种。" : "无需回复时两份最终正文都留空。",
     "人设的 replyInstructions 或修改要求指定分段时，另返回有序 replyParts 数组，每项包含 zh 与 target 两个正文。默认使用单条正文。",
+    "每次参考 writingFeedback 中最新适用的表达意见，优先修订后被复制采用的表达；客户专属事实不可迁移。styleLesson 为无客户信息、无数字或链接的一句可复用表达心得；没有则留空。",
     JSON.stringify(conversation)
   ].join("\n");
 }

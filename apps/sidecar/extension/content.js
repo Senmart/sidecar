@@ -88,7 +88,7 @@
       const textEl = el.querySelector('[data-testid="tweetText"]');
       author = cleanText(userEl ? userEl.innerText : "", 80);
       if (authorLink?.href) authorUrl = authorLink.href;
-      text = cleanText(textEl ? textEl.innerText : el.innerText, 550);
+      text = textEl ? textEl.innerText.trim() : cleanText(el.innerText, 550);
     } else {
       text = cleanText(el.innerText, 550);
     }
@@ -103,7 +103,7 @@
       authorUrl,
       text,
       parentText,
-      hash: simpleHash(`${site}|${author}|${text.slice(0, 160)}`),
+      hash: simpleHash(`${site}|${author}|${text}`),
       timestamp: Date.now()
     };
   }

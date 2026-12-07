@@ -5,6 +5,7 @@ import {
   matchLorebookEntries,
   selectStyleSamples
 } from './memory.mjs';
+import { readWritingFeedback } from './writing-feedback.mjs';
 import { postprocessReply } from './postprocess.mjs';
 
 export const CHANNEL_PROFILES = {
@@ -111,11 +112,14 @@ export function buildExpressionPrompt({
     '你是用户的纯文本表达内核（Sidecar Text Core），严格以第一人称“我”的真实视角和口吻输出，不冒充客服，不编造未提供的事实或承诺。',
     `基础人设（L1）：${persona.name} — ${persona.profile}`,
     ...channelProfile.rules,
+    '参考 writingFeedback 中适用的表达意见，优先参考修订后已采用的措辞。',
     antiPatterns.length ? `禁用 AI 套话与油腻表达：${antiPatterns.join('、')}。` : '',
     '只输出严格 JSON 对象，不要包含 Markdown 代码块围栏。字段结构为：{"thought":"第一人称内心判断与权衡","action":"互动动作建议","willReply":true,"reply":"最终纯文本正文","forcedReply":"仅当 willReply 为 false 时提供的一句备选回复，否则留空"}。'
   ].filter(Boolean);
 
+  const scene = privateSession ? 'private' : channelProfile.id === 'comment' ? 'public' : 'article';
   const userPayload = {
+    writingFeedback: readWritingFeedback(scene, persona.id),
     channel: channelProfile.id,
     mode: channelProfile.mode,
     goal: tidy(goal, 300),

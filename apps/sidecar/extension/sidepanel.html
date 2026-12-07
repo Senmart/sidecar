@@ -26,7 +26,10 @@
         <div id="contextCard" class="context-card hidden">
           <div id="contextMeta" class="context-meta"><span id="ctxAuthor"></span><span id="ctxSource" class="tag"></span></div>
 
-          <div id="ctxText" class="ctx-body"></div>
+          <div class="message-preview">
+            <div id="ctxText" class="ctx-body collapsed"></div>
+            <button type="button" id="messageDisclosure" class="hidden" aria-controls="ctxText" aria-expanded="false">展开全文</button>
+          </div>
           <button id="translateBtn" class="hidden">翻译成中文</button>
         </div>
       </section>

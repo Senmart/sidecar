@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "Sidecar",
-  "version": "0.3.16",
+  "version": "0.3.17",
   "description": "白名单陪逛辅助插件：自动感知网页内容，通过标准接口调用自然表达人设核心，提供第一人称反应与一键填框。",
   "permissions": [
     "storage",
@@ -40,7 +40,7 @@
       "run_at": "document_idle"
     }
   ],
-  "version_name": "0.3.16-alpha.0",
+  "version_name": "0.3.17-alpha.0",
   "icons": {
     "16": "icons/sidecar-16.png",
     "32": "icons/sidecar-32.png",

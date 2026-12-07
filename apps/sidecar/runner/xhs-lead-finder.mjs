@@ -1,3 +1,4 @@
+import {readWritingFeedback} from '../core/writing-feedback.mjs';
 import { analyze, publicUrl, tidy } from '../extension/analysis.mjs';
 import { JSON_MARKER, runEgoNodejs } from './ego-client.mjs';
 import {
@@ -306,7 +307,9 @@ export async function runLeadFinder({
       },
       activePersonas,
       profile,
-      profile.criteria
+      profile.criteria,
+      undefined,
+      Object.fromEntries(activePersonas.map(p=>[p.id,readWritingFeedback("public",p.id,publicUrl(item.postUrl))]))
     );
 
     const lead = result.lead;

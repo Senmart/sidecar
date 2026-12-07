@@ -2,6 +2,8 @@ import {availableScenes, continuedReply, joinHistory, pageHistory, replyParts} f
 
 import {pruneResults, readResult, resultKey, writeResult} from "./result-cache.mjs";
 
+import {eventFor, flushEvents, observeOutgoing, queueEvent, threadOf} from "./feedback.mjs";
+
 const $ = id => document.getElementById(id);
 const defaults = {
   provider:"codex", apiKey:"", baseUrl:"https://api.openai.com/v1", model:"gemini-2.5-flash",
@@ -54,6 +56,7 @@ function isCurrent(card) {
 function reset() {
   clearTimeout(autoTimer);
   context = reading = null;
+  setMessageExpanded(false);
   cards.clear();
   queue.length = 0;
   $("contextCard").classList.add("hidden");
@@ -76,13 +79,36 @@ async function cockpit(endpoint, payload) {
   if (!res.ok) throw new Error(result.error || "驾驶舱请求失败。");
   return result;
 }
+function setMessageExpanded(expanded) {
+  $("ctxText").classList.toggle("collapsed", !expanded);
+  const button = $("messageDisclosure");
+  button.setAttribute("aria-expanded", String(expanded));
+  button.textContent = expanded ? "收起全文" : "展开全文";
+}
+function measureMessage() {
+  const body = $("ctxText");
+  if (!body.clientWidth) return;
+  body.classList.remove("overflows");
+  const overflowing = body.scrollHeight > 3 * parseFloat(getComputedStyle(body).lineHeight) + 1;
+  body.classList.toggle("overflows", overflowing);
+  $("messageDisclosure").classList.toggle("hidden", !overflowing);
+  if (!overflowing) setMessageExpanded(false);
+}
+$("messageDisclosure").onclick = () => setMessageExpanded($("ctxText").classList.contains("collapsed"));
+new ResizeObserver(measureMessage).observe($("ctxText"));
+
 function showReading(item) {
   const incoming = item.messages.findLast(m => m.role === "customer");
   const chinese = incoming?.zh || item.translation;
-  $("ctxText").textContent = chinese || (incoming ? "待翻译" : "暂未读到对方消息");
+  const text = chinese || (incoming ? "待翻译" : "暂未读到对方消息");
+  if ($("ctxText").textContent !== text) {
+    setMessageExpanded(false);
+    $("ctxText").textContent = text;
+  }
   $("ctxAuthor").textContent = item.contactName || item.context.author || "对方";
   $("ctxSource").textContent = item.source;
   $("contextCard").classList.remove("hidden");
+  measureMessage();
   $("translateBtn").classList.toggle("hidden", !incoming || !!chinese);
   $("translateBtn").disabled = !!item.translating || !item.ready;
   $("readBtn").disabled = false;
@@ -197,12 +223,12 @@ function enqueueMissing(automatic) {
   const jobs = (pending.length || automatic) ? pending : all;
   for (const card of jobs) enqueue(card,"","",automatic);
 }
-function enqueue(card, previous, revision, automatic = false) {
+function enqueue(card, previous, revision, automatic = false, change = null) {
   if (!isCurrent(card) || card.busy || !card.key) return;
   card.autoAt = 0;
   card.busy = true;
   card.status.textContent = "等待分析…";
-  queue.push({card,previous,revision,automatic});
+  queue.push({card,previous,revision,automatic,change});
   updateControls(); drain();
 }
 function drain() {
@@ -213,7 +239,7 @@ function drain() {
       job.card.busy = false; job.card.status.textContent = "待分析"; continue;
     }
     running++;
-    analyze(job.card,job.previous,job.revision).finally(()=>{running--; drain(); updateControls();});
+    analyze(job.card,job.previous,job.revision,job.change).finally(()=>{running--; drain(); updateControls();});
   }
 }
 async function accept(ctx, force = false) {
@@ -231,7 +257,7 @@ async function accept(ctx, force = false) {
       .map(([id,card])=>[id,{persona:card.persona,scene:card.scene,messages:card.messages,result:card.result}])) : null;
   reset(); context = ctx;
   const page = pageHistory(ctx);
-  const item = {context:ctx,messages:page,source:"网页",ready:false,carry};
+  const item = {context:ctx,url:pageUrl,messages:page,source:"网页",ready:false,carry};
   reading = item;
   showReading(item); syncCards(); banner("");
   // Already-open tabs may still run the previous content script until their next reload.
@@ -267,6 +293,11 @@ async function accept(ctx, force = false) {
     const detected = await chrome.i18n.detectLanguage(latest.text).catch(()=>null);
     if (reading !== item) return;
     if (detected?.isReliable && /^zh(?:-|$)/.test(detected.languages?.[0]?.language || "")) latest.zh = latest.text;
+  }
+  if (ctx.threadKey) {
+    await observeOutgoing(ctx.threadKey,item.messages);
+    if (reading !== item) return;
+    flushEvents(cockpit).catch(()=>{});
   }
   item.ready = true;
   showReading(item); syncCards(); scheduleAI();
@@ -310,26 +341,28 @@ async function refresh() {
     if (seq === tabSequence) banner("请刷新网页以连接 Sidecar。", true);
   }
 }
-async function analyze(item, previous, revision) {
+async function analyze(item, previous, revision, change) {
   item.attempted = true;
   item.status.textContent = revision ? "正在修订…" : "正在分析…";
   try {
+    await flushEvents(cockpit);
     const delivered = revision && item.result ? replyParts(item.result).slice(0,item.result.sentParts || 0) : [];
     const pending = revision && item.result ? replyParts(item.result).slice(delivered.length) : [];
     const payload = {messages:item.messages.map(({zh,...message}) => message), persona:item.persona,
-      scene:item.scene.id, previous, revision, previousTarget:pending.map(p=>p.target).join("\n\n"),
+      scene:item.scene.id, thread:threadOf(item), previous, revision, previousTarget:pending.map(p=>p.target).join("\n\n"),
       previousLanguage:revision ? item.result?.languageZh || "" : "", contactName:item.contactName || "",
       incomingZh:item.messages.findLast(row=>row.role === "customer")?.zh || ""};
     let result;
     if (settings.provider === "codex" || item.scene.library) {
       result = await cockpit("reply",payload);
     } else {
+      const guidance = await cockpit("guidance",{scene:item.scene.id,persona:item.persona.id,thread:payload.thread});
+      payload.writingFeedback = guidance.text;
       const res = await chrome.runtime.sendMessage({type:"ANALYZE_CONTEXT",payload:{
         context:{...item.context,messages:payload.messages}, personas:[item.persona], settings, conversation:payload}});
       if (!res?.ok) throw new Error(res?.error || "生成失败。");
       result = res.data;
     }
-    if (!isCurrent(item)) return;
     for (const key of ["incomingZh","thoughtZh","actionZh","draftZh","finalZh","targetText","languageZh"]) {
       if (typeof result[key] !== "string") throw new Error("推理通道未返回完整的中文和目标语结果。");
     }
@@ -347,17 +380,33 @@ async function analyze(item, previous, revision) {
       result.finalZh = result.replyParts.map(p=>p.zh).join("\n\n");
       result.targetText = result.replyParts.map(p=>p.target).join("\n\n");
     }
+    const versionId = crypto.randomUUID();
+    result.history = change ? {traceId:change.traceId,versionId,parentVersionId:change.versionId,
+      requestId:change.id,instruction:revision} : {traceId:versionId,versionId};
+    result.history.generatedAt = new Date().toISOString();
+    let historyPending = false;
+    if (change) {
+      await queueEvent(eventFor(item,"revision_completed",result));
+      try { await flushEvents(cockpit); } catch { historyPending = true; }
+    }
+    if (!isCurrent(item)) return;
     item.result = result;
     if (!item.reading.translation && item.messages.findLast(m=>m.role === "customer")?.text === item.reading.messages.findLast(m=>m.role === "customer")?.text) {
       item.reading.translation = result.incomingZh;
       showReading(item.reading);
     }
-    item.status.textContent = revision ? "话术已更新" : "";
+    item.status.textContent = historyPending ? "话术已更新，修订记录待同步。" : revision ? "话术已更新" : "";
     render(item,result);
     try { await writeResult(chrome.storage.local,item.cacheKey,result); }
     catch { if (isCurrent(item)) item.status.textContent = "本次结果已显示，24 小时缓存写入失败。"; }
     $("cockpitLogin").classList.add("hidden");
   } catch (err) {
+    if (change) {
+      const failed = {...change,id:crypto.randomUUID(),kind:"revision_failed",requestId:change.id,
+        at:new Date().toISOString(),error:err.message};
+      await queueEvent(failed);
+      flushEvents(cockpit).catch(()=>{});
+    }
     if (isCurrent(item)) {
       item.status.textContent = err.message;
       if (revision && item.revisionNotice) item.revisionNotice.textContent = err.message;
@@ -368,7 +417,10 @@ async function analyze(item, previous, revision) {
     item.busy = false;
   }
 }
-async function deliver(item,result,copy,text = result.targetText) {
+async function deliver(item,result,copy,index = 0) {
+  const parts = replyParts(result);
+  const part = {...parts[index],index,count:parts.length};
+  const text = part.target;
   try {
     const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
     if (!isCurrent(item) || item.result !== result || tab?.id !== tabId || tab?.url !== pageUrl) throw new Error("会话已切换，请重新核对。");
@@ -379,11 +431,25 @@ async function deliver(item,result,copy,text = result.targetText) {
         throw new Error("会话资料已更新，请重新核对。");
       }
     }
-    if (copy) { await navigator.clipboard.writeText(text); item.status.textContent = "已复制目标语正文。"; return; }
-    const res = await chrome.tabs.sendMessage(tabId,{type:"FILL_REPLY_BOX",text,
-      context:{site:item.context.site,hash:item.context.hash}});
-    if (!res?.ok) throw new Error(res?.reason || "填入失败。");
-    item.status.textContent = "已填入目标语正文，请在网页核对后发送。";
+    if (copy) await navigator.clipboard.writeText(text);
+    else {
+      const res = await chrome.tabs.sendMessage(tabId,{type:"FILL_REPLY_BOX",text,
+        context:{site:item.context.site,hash:item.context.hash}});
+      if (!res?.ok) throw new Error(res?.reason || "填入失败。");
+    }
+    const event = eventFor(item,"copied",result,{part});
+    const afterId = Number(item.messages.at(-1)?.id);
+    const intent = item.context.threadKey && Number.isFinite(afterId)
+      ? {...event,id:crypto.randomUUID(),afterId,originAction:copy ? "copy" : "fill"} : null;
+    if (copy || intent) {
+      try { await queueEvent(copy ? event : null,intent); }
+      catch { item.status.textContent = (copy ? "已复制" : "已填入") + "，但本机过程记录暂存失败。"; return; }
+    }
+    item.status.textContent = copy ? "已复制，正在保存采用记录…" : "已填入目标语正文，请在网页核对后发送。";
+    if (copy) {
+      try { await flushEvents(cockpit); item.status.textContent = "已复制并保存采用记录。"; }
+      catch { item.status.textContent = "已复制，记录已在本机暂存，等待同步。"; }
+    }
   } catch (err) { if (isCurrent(item)) item.status.textContent = err.message; }
 }
 function render(item,r) {
@@ -405,7 +471,7 @@ function render(item,r) {
     block.append(target);
     if (multiple && index >= sent) {
       const actions = node("div","","calib-row");
-      actions.append(action("复制此条",()=>deliver(item,r,true,part.target)),action("填入此条",()=>deliver(item,r,false,part.target),true));
+      actions.append(action("复制此条",()=>deliver(item,r,true,index)),action("填入此条",()=>deliver(item,r,false,index),true));
       block.append(actions);
     }
     card.append(block);
@@ -419,9 +485,22 @@ function render(item,r) {
   item.revisionNotice = notice;
   item.submitRevision = submit;
   form.append(input,submit,notice);
-  form.onsubmit = e => { e.preventDefault(); if (input.value.trim() && !item.busy) {
-    submit.disabled = true; notice.textContent = "正在修订…"; enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),input.value.trim());
-  } };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const revision = input.value.trim();
+    if (!revision || item.busy || submit.disabled) return;
+    submit.disabled = true;
+    const change = eventFor(item,"revision_requested",r,{instruction:revision});
+    try {
+      await queueEvent(change);
+      if (!isCurrent(item)) { flushEvents(cockpit).catch(()=>{}); return; }
+      notice.textContent = "正在修订…";
+      enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
+    } catch {
+      submit.disabled = false;
+      notice.textContent = "修改要求暂存失败，请重试。";
+    }
+  };
   const buttons = node("div","","calib-row");
   if (!parts.length || sent < parts.length) buttons.append(action(sent ? "调整剩余话术" : "调整",()=>{form.classList.toggle("hidden");input.focus();}));
   if (!multiple && r.targetText) buttons.append(action("复制",()=>deliver(item,r,true)),action("填入回复框",()=>deliver(item,r,false),true));
@@ -542,6 +621,9 @@ chrome.tabs.onActivated.addListener(refresh);
 chrome.tabs.onUpdated.addListener((id,info) => { if (id === tabId && (info.url || info.status === "complete")) refresh(); });
 
 async function init() {
+  flushEvents(cockpit).catch(()=>{});
+  window.addEventListener("online",()=>flushEvents(cockpit).catch(()=>{}));
+  setInterval(()=>flushEvents(cockpit).catch(()=>{}),60000);
   await pruneResults(chrome.storage.local).catch(()=>{});
   const stored = await chrome.storage.local.get(["settings","personas","calibrationLog"]);
   settings = {...defaults,...stored.settings};
