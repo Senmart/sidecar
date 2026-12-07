@@ -33,6 +33,15 @@
         "warnings": "Array<string> (命中 AI 套话或字数偏长提醒)"
       }
     },
+    "SidecarPanelReply": {
+      "input": {
+        "persona.replyInstructions": "可选纯文本，由所选人设 skill 提供分段表达要求"
+      },
+      "output": {
+        "replyParts": [{"zh":"第一个独立消息的中文正文","target":"该消息的目标语正文"}],
+        "compatibility": "数组顺序即消息顺序；缺省或空数组时沿用 finalZh 和 targetText 的单条正文。"
+      }
+    },
     "PersonaExpressionSkill": {
       "role": "核心 Skill（自然表达人设）",
       "input": {

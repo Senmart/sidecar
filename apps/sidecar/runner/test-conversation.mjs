@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {availableScenes, joinHistory} from "../extension/conversation.mjs";
+import {availableScenes, continuedReply, joinHistory, replyParts} from "../extension/conversation.mjs";
 
 const catalog = JSON.parse(readFileSync(new URL("../extension/config/conversations.json",import.meta.url)));
 
@@ -41,4 +41,18 @@ test("a cached result survives reopening and expires exactly 24 hours after gene
   assert.equal(values[key].expiresAt,expires);
   assert.equal(await readResult(storage,key,expires),null);
   assert.ok(!(key in values));
+});
+
+test("legacy replies stay intact, and paired parts advance only on observed outgoing text",()=>{
+  assert.deepEqual(replyParts({finalZh:"甲。乙。",targetText:"A. B."}),[{zh:"甲。乙。",target:"A. B."}]);
+  assert.throws(()=>replyParts({replyParts:[{zh:"甲",target:""}]}));
+  const start=[{id:"1",role:"customer",text:"Hello"}];
+  const result={replyParts:[{zh:"甲",target:"A"},{zh:"乙",target:"B"}]};
+  assert.equal(continuedReply(start,start,result),null);
+  assert.equal(continuedReply(start,[...start,{id:"2",role:"customer",text:"A"}],result),null);
+  assert.equal(continuedReply(start,[...start,{id:"2",role:"staff",text:"Different"}],result),null);
+  const second=[...start,{id:"2",role:"staff",text:"A"}];
+  const next=continuedReply(start,second,result);
+  assert.equal(next.sentParts,1);
+  assert.equal(continuedReply(second,[...second,{id:"3",role:"staff",text:"B"}],next).sentParts,2);
 });

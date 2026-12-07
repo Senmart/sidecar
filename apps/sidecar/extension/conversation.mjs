@@ -26,3 +26,25 @@ export function pageHistory(ctx) {
 export function availableScenes(catalog, adapter) {
   return catalog.filter(s => s.adapter === "any" || s.adapter === adapter);
 }
+
+/** Segmentation is supplied by the persona. Old single-message drafts are one part. */
+export function replyParts(result) {
+  const parts = result.replyParts;
+  if (parts === undefined || (Array.isArray(parts) && !parts.length)) {
+    return result.finalZh && result.targetText ? [{zh:result.finalZh,target:result.targetText}] : [];
+  }
+  if (!Array.isArray(parts) || parts.some(p => !p || typeof p.zh !== "string" || !p.zh.trim() ||
+      typeof p.target !== "string" || !p.target.trim())) throw new Error("分段话术缺少配对的中文或目标语正文。");
+  return parts.map(p=>({zh:p.zh.trim(),target:p.target.trim()}));
+}
+
+/** A fill/copy is not delivery. Advance only on matching new outgoing messages. */
+export function continuedReply(before, after, result) {
+  const parts = replyParts(result);
+  const sent = result.sentParts || 0;
+  const added = after.slice(before.length);
+  if (parts.length < 2 || !added.length || sent + added.length > parts.length) return null;
+  if (!before.every((m,i)=>m.id === after[i]?.id && m.role === after[i]?.role && m.text === after[i]?.text)) return null;
+  if (!added.every((m,i)=>m.role === "staff" && m.text.trim() === parts[sent+i].target)) return null;
+  return {...result,sentParts:sent+added.length};
+}
