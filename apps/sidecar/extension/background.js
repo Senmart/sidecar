@@ -7,7 +7,7 @@ function buildPersonaPrompt(conversation) {
     "输出 JSON 对象，字段均为字符串。incomingZh 是对方最新消息的忠实中文翻译；",
     "thoughtZh 是人设第一人称的简短中文态度，actionZh 是中文建议行动，draftZh 是中文拟答重点。",
     "finalZh 是最终中文正文，targetText 是等义的对方语言正文，languageZh 是目标语种中文名称。",
-    "无需回复时两份最终正文都留空。其他字段都用中文。previous 与 revision 用于修订。",
+    conversation.revision ? "当前任务是改稿。按 revision 编辑 previous 和 previousTarget，必须返回修订后的双语正文；沿用原目标语，除非明确要求换语种。" : "无需回复时两份最终正文都留空。",
     JSON.stringify(conversation)
   ].join("\n");
 }

@@ -1,7 +1,7 @@
 /* Packaged extension surfaces follow packages/apple-hig-ui without external resources. */
 :root {
   color-scheme: light dark;
-  --ink: #181c24; --secondary: #4e5b70; --accent: #0063ce; --error: #a62626;
+  --ink: #181c24; --secondary: #4e5b70; --supporting: #59687a; --accent: #0063ce; --error: #a62626;
   --line: rgb(44 60 80 / 14%); --rim: rgb(255 255 255 / 78%);
   --glass: linear-gradient(155deg, rgb(255 255 255 / 78%), rgb(255 255 255 / 54%));
   --control: rgb(255 255 255 / 78%); --track: rgb(45 60 80 / 8%);
@@ -10,7 +10,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #f4f5f8; --secondary: #bbc5d5; --accent: #226fce; --error: #ffaaa4;
+    --ink: #f4f5f8; --secondary: #bbc5d5; --supporting: #a3adbc; --accent: #226fce; --error: #ffaaa4;
     --line: rgb(224 235 255 / 19%); --rim: rgb(218 231 255 / 16%);
     --glass: linear-gradient(155deg, rgb(47 53 68 / 84%), rgb(32 40 55 / 74%));
     --control: #384456; --track: rgb(8 11 18 / 35%);
@@ -75,3 +75,6 @@ a { color:LinkText; }
 
 .top-scene { margin: 0 0 12px; }
 .top-scene select { flex:1; max-width:none; }
+
+.persona-card .supporting-label, .persona-card .supporting-copy { color:var(--supporting); }
+.persona-card .supporting-label { font-weight:500; }

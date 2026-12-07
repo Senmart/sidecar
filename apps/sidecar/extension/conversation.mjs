@@ -1,14 +1,21 @@
-// Page order wins when the Desk API is behind the currently open conversation.
+// The scoped API supplies the full thread. Rendered bubbles may include more recent edits.
 export function joinHistory(pageRows, apiRows) {
-  if (!pageRows.length) return apiRows.slice(-16);
-  const match = (a, b) => a.role === b.role && a.text === b.text && (!a.id || !b.id || a.id === b.id);
-  const anchor = apiRows.findIndex(row => match(row, pageRows[0]));
-  const older = anchor < 0 ? [] : apiRows.slice(0, anchor);
-  const rows = pageRows.map(row => {
-    const other = apiRows.find(candidate => match(row, candidate));
-    return {...row, zh:row.zh || other?.zh || ""};
-  });
-  return [...older, ...rows].slice(-16);
+  if (!apiRows.length) return [];
+  const messages = new Map(apiRows.map(row => [row.id,row]));
+  // During navigation, the previous thread can still be painted under the new URL.
+  if (!pageRows.some(row => {
+    const api = messages.get(row.id);
+    return api && api.role === row.role && (api.text === row.text || api.text.startsWith(row.text));
+  })) return apiRows;
+  for (const row of pageRows) {
+    const match = row.id ? messages.get(row.id) : apiRows.find(a=>a.role === row.role && a.text === row.text);
+    if (!match && !row.id) continue;
+    if (!match) { messages.set(row.id,row); continue; }
+    // Older content scripts can still send truncated excerpts. Retain the full API body.
+    const text = match.text.startsWith(row.text) ? match.text : row.text;
+    messages.set(match.id,{...match,text,zh:row.zh || (text === match.text ? match.zh : "") || ""});
+  }
+  return [...messages.values()].sort((a,b)=>Number(a.id)-Number(b.id));
 }
 
 export function pageHistory(ctx) {

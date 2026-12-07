@@ -76,7 +76,8 @@ export function buildExpressionPrompt({
   memory = null
 } = {}) {
   const channelProfile = resolveChannel(channel);
-  const cleanText = tidy(text, 3500);
+  const privateSession = channelProfile.mode === 'private_session';
+  const cleanText = privateSession ? String(text ?? '').trim() : tidy(text, 3500);
   if (!cleanText) throw new Error('缺少待处理的输入正文（text）。');
 
   const persona =
@@ -122,7 +123,7 @@ export function buildExpressionPrompt({
       title: tidy(title, 200),
       author: tidy(author, 100),
       text: cleanText,
-      history: tidy(history, 1500)
+      history: privateSession ? String(history ?? '').trim() : tidy(history, 1500)
     },
     contact: contact
       ? {

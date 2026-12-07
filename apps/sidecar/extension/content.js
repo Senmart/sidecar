@@ -370,7 +370,7 @@
       if (!isWhitelisted) { sendResponse({ok:false, reason:"请先启用本站点。"}); return false; }
       const payload = scanCurrentView();
       if (payload) lastReading = payload;
-      sendResponse(payload ? { ok: true, payload } : { ok: false, reason: desk ? "请打开有客户文字消息的 Telegram 会话。" : "未提取到有效文本" });
+      sendResponse(payload ? { ok: true, payload } : { ok: false, reason: desk ? "请打开 Telegram 或邮件会话。" : "未提取到有效文本" });
       return true;
     }
     if (msg.type === "FILL_REPLY_BOX") {

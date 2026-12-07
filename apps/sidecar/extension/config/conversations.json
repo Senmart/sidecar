@@ -7,8 +7,11 @@
   },
   {
     "id": "private",
-    "label": "日常对话",
+    "label": "私聊（IM / 邮件）",
     "adapter": "any",
+    "sources": [
+      "desk-read-api"
+    ],
     "instruction": "结合对方最近所说以及我方是否已经回应，判断下一步。"
   }
 ]
