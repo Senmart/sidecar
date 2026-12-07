@@ -147,7 +147,7 @@
                     lastTriggeredEl = el;
                     sendContext(payload, "auto");
                   }
-                }, Math.max(1000, Number(settings.dwellMs) || 3000));
+                }, settings.dwellMs ?? 3000);
                 dwellTimers.set(el, timer);
               }
             } else {

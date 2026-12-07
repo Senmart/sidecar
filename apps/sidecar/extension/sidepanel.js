@@ -203,16 +203,16 @@ function scheduleAI() {
   let nextTick = Infinity;
   for (const card of cards.values()) {
     if (!settings.autoAnalyze || !card.key || card.loadingCache || card.busy || card.attempted || card.result) {
-      if (card.autoAt) {
-        card.autoAt = 0;
+      if (card.autoAt != null) {
+        card.autoAt = null;
         if (!card.busy && !card.attempted && !card.result) card.status.textContent = "待分析";
       }
       continue;
     }
-    card.autoAt ||= now + 3000;
+    card.autoAt ??= now + settings.dwellMs;
     const remaining = card.autoAt - now;
     if (remaining <= 0) {
-      card.autoAt = 0;
+      card.autoAt = null;
       enqueue(card,"","",true);
     } else {
       const seconds = Math.ceil(remaining / 1000);
@@ -230,7 +230,7 @@ function enqueueMissing(automatic) {
 }
 function enqueue(card, previous, revision, automatic = false, change = null) {
   if (!isCurrent(card) || card.busy || !card.key) return;
-  card.autoAt = 0;
+  card.autoAt = null;
   card.busy = true;
   card.status.textContent = "等待分析…";
   queue.push({card,previous,revision,automatic,change});
@@ -586,6 +586,8 @@ $("translateBtn").onclick = async () => {
 $("providerSelect").onchange = providerFields;
 $("saveConfigBtn").onclick = async () => {
   try {
+    const delay = $("dwellSecInput");
+    if (!delay.reportValidity()) return;
     const parsed = JSON.parse($("personasJsonInput").value);
     if (!Array.isArray(parsed) || !parsed.some(p => p.enabled !== false) ||
         parsed.some(p => !p.id || !p.name || typeof p.profile !== "string") ||
@@ -594,7 +596,7 @@ $("saveConfigBtn").onclick = async () => {
     Object.assign(settings,{provider:$("providerSelect").value,apiKey:$("apiKeyInput").value.trim(),
       baseUrl:$("baseUrlInput").value.trim(),localBridgeUrl:$("localUrlInput").value.trim(),model:$("modelInput").value.trim(),
       whitelist:$("whitelistInput").value.split("\n").map(x=>x.trim()).filter(Boolean),
-      dwellMs:Math.max(1000,Math.min(15000,Number($("dwellSecInput").value)*1000 || 3000))});
+      dwellMs:delay.valueAsNumber * 1000});
     await chrome.storage.local.set({settings,personas}); syncSettings(); reset(); await refresh();
     $("configMsg").textContent = "设置已保存。";
   } catch(err) { $("configMsg").textContent = err.message; }
@@ -621,6 +623,17 @@ document.querySelectorAll(".tab").forEach(btn => btn.onclick = () => {
 chrome.runtime.onMessage.addListener((msg,sender) => {
   if (ready && msg.type === "CONTEXT_DETECTED" && sender.tab?.id === tabId && sender.tab?.url === pageUrl &&
       activeAdapter) accept(msg.payload);
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  const delay = changes.settings?.newValue?.dwellMs;
+  if (!ready || area !== "local" || !Number.isFinite(delay) || delay === settings.dwellMs) return;
+  const difference = delay - settings.dwellMs;
+  settings.dwellMs = delay;
+  $("dwellSecInput").value = delay / 1000;
+  for (const card of cards.values()) {
+    if (card.autoAt != null) card.autoAt += difference;
+  }
+  scheduleAI();
 });
 chrome.tabs.onActivated.addListener(refresh);
 chrome.tabs.onUpdated.addListener((id,info) => { if (id === tabId && (info.url || info.status === "complete")) refresh(); });
