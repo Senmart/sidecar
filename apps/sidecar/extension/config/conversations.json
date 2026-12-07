@@ -1,0 +1,14 @@
+[
+  {
+    "id": "public",
+    "label": "公开交流",
+    "adapter": "web",
+    "instruction": "结合帖子与评论，判断是否值得回应。"
+  },
+  {
+    "id": "private",
+    "label": "日常对话",
+    "adapter": "any",
+    "instruction": "结合对方最近所说以及我方是否已经回应，判断下一步。"
+  }
+]

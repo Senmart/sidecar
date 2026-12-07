@@ -7,48 +7,50 @@
   <link rel="stylesheet" href="sidepanel.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand"><img src="icons/sidecar-32.png" width="24" height="24" alt="" /><h1>Sidecar</h1></div>
-    <span id="sitePill" class="pill muted">检测站点中…</span>
-  </header>
-  <nav class="tabs" aria-label="侧栏视图">
-    <button class="tab active" id="liveTab" data-tab="live">陪逛反应</button>
+  <div class="dock-nav"><nav class="tabs" aria-label="侧栏视图">
+    <button class="tab active" id="liveTab" data-tab="live">当前对话</button>
     <button class="tab" data-tab="config">设置</button>
-  </nav>
+  </nav><button id="closeDock" class="hidden" aria-label="收起侧栏" title="收起侧栏">×</button></div>
   <main>
     <section id="tab-live" class="tab-panel active">
       <section class="card">
         <div class="context-meta">
-          <h2 id="contextTitle">当前页面</h2>
-          <button id="scanNowBtn">读取当前屏</button>
+          <div><span id="sitePill" class="pill muted">检测站点中…</span><h2 id="contextTitle">对方消息</h2></div>
+          <button id="readBtn" disabled>刷新消息</button>
         </div>
         <div class="controls-row">
-          <label id="autoSenseControl" class="toggle"><input type="checkbox" id="autoSenseToggle" />自动感知</label>
           <button id="addWhitelistBtn" class="hidden">加入白名单</button>
           <button id="pairBtn" class="hidden">授权此浏览器</button>
         </div>
         <div id="contextCard" class="context-card hidden">
           <div id="contextMeta" class="context-meta"><span id="ctxAuthor"></span><span id="ctxSource" class="tag"></span></div>
-          <div id="ctxParent" class="quote hidden"></div>
+
           <div id="ctxText" class="ctx-body"></div>
+          <button id="translateBtn" class="hidden">翻译成中文</button>
         </div>
       </section>
-      <div id="statusBanner" class="banner muted" role="status">打开支持的站点后，可读取当前页面。</div>
+      <div id="statusBanner" class="banner muted" role="status">打开支持的站点后自动读取。</div>
 
       <a id="cockpitLogin" class="hidden" href="http://localhost:8790/" target="_blank" rel="noopener">打开本机驾驶舱</a>
+      <div class="context-meta analysis-controls">
+        <label class="toggle"><input type="checkbox" id="autoSenseToggle" />自动调用 AI</label>
+        <button id="scanNowBtn" disabled>分析所选人设</button>
+      </div>
       <div id="reactionsContainer" class="reactions-list"></div>
+      <button id="addPersonaBtn" class="add-persona">新增人设 +</button>
     </section>
 
     <section id="tab-config" class="tab-panel settings">
-      <div id="deskSettings" class="hidden">
-        <h2>Telegram 回复</h2>
-        <p>由本机驾驶舱调用 Codex CLI 起草。使用前在这个浏览器登录驾驶舱。</p>
+      <div id="deskSettings">
+        <h2>本机推理</h2>
+        <p>Codex CLI 通过本机驾驶舱运行。请在当前浏览器登录驾驶舱。</p>
         <a href="http://localhost:8790/" target="_blank" rel="noopener">打开本机驾驶舱</a>
       </div>
       <div id="socialSettings">
       <div class="form-group">
-        <label for="providerSelect">推理通道</label>
+        <label for="providerSelect">普通网页推理通道</label>
         <select id="providerSelect">
+          <option value="codex">本机 Codex CLI</option>
           <option value="gemini">直连 Gemini API</option>
           <option value="openai">直连 OpenAI 兼容接口</option>
           <option value="local">本地桥接服务 (127.0.0.1)</option>
@@ -80,12 +82,7 @@
         <input type="number" id="dwellSecInput" min="1" max="15" step="0.5" value="3" />
       </div>
 
-      <div class="form-group">
-        <label class="toggle">
-          <input type="checkbox" id="showForcedToggle" />
-          <span>默认展开「若必须回复」</span>
-        </label>
-      </div>
+
 
       <div class="form-group">
         <label for="whitelistInput">白名单域名（每行一个）</label>

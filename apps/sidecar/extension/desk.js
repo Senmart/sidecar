@@ -28,17 +28,16 @@ globalThis.sidecarDesk = (() => {
       const text = copy.textContent.trim().slice(0, 2400);
       if (!text) continue;
       const role = row.classList.contains("justify-start") ? "customer" : "staff";
-      messages.unshift({role, text});
+      const zh = row.querySelector('[class~="group/zh"] > span')?.innerText.trim() || "";
+      messages.unshift({id: row.dataset.messageId, role, text, zh});
       if (role === "customer" && !latestCustomer) latestCustomer = {text, id:row.dataset.messageId};
     }
-    if (latestCustomer) {
-      return {
-        site: "Example Desk", author: "客户消息", text: latestCustomer.text, messages,
-        hash: JSON.stringify([path, latestCustomer.id, rows[rows.length-1]?.dataset.messageId, messages]),
-        triggerSource: "manual", timestamp: Date.now()
-      };
-    }
-    return null;
+    return {
+      site: "Example Desk", author: "客户消息", text: latestCustomer?.text || "", messages,
+      adapter: "desk-tg", threadKey: decodeURIComponent(path.split("/")[2]),
+      hash: JSON.stringify([path, rows[rows.length-1]?.dataset.messageId, messages.map(m => [m.id,m.role,m.text])]),
+      translations: JSON.stringify(messages.map(m => m.zh)), triggerSource: "manual", timestamp: Date.now()
+    };
   }
 
   function replyInput(context) {

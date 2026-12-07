@@ -3,7 +3,6 @@
   const desk = location.origin === "https://desk.example" ? globalThis.sidecarDesk : null;
   let settings = {
     whitelist: DEFAULT_WHITELIST,
-    autoSense: true,
     dwellMs: 3000
   };
   let isWhitelisted = false;
@@ -12,6 +11,8 @@
   let dwellTimers = new Map();
   let seenHashes = new Set();
   let lastTriggeredEl = null;
+  let deskTimer = null;
+  let lastReading = null;
 
   function matchesWhitelist(hostname, list) {
     const cleanHost = (hostname || "").toLowerCase();
@@ -108,8 +109,9 @@
   }
 
   function sendContext(payload, triggerSource) {
-    if (!payload || !payload.text) return;
+    if (!payload || (!payload.text && !payload.threadKey)) return;
     if (triggerSource === "auto" && seenHashes.has(payload.hash)) return;
+    lastReading = payload;
     seenHashes.add(payload.hash);
     if (seenHashes.size > 300) {
       const first = seenHashes.values().next().value;
@@ -124,13 +126,13 @@
   }
 
   function observeElements() {
-    if (!isWhitelisted || !settings.autoSense) return;
+    if (!isWhitelisted) return;
     const site = detectSite();
     const selector = getTargetSelectors(site);
     if (!observer) {
       observer = new IntersectionObserver(
         (entries) => {
-          if (!settings.autoSense || !isWhitelisted) return;
+          if (!isWhitelisted) return;
           for (const entry of entries) {
             const el = entry.target;
             if (entry.isIntersecting && entry.intersectionRatio >= 0.45) {
@@ -180,12 +182,27 @@
     }
     dwellTimers.forEach((t) => clearTimeout(t));
     dwellTimers.clear();
+    clearTimeout(deskTimer);
+    deskTimer = null;
+    document.querySelectorAll("[data-sidecar-observed]").forEach(el => delete el.dataset.sidecarObserved);
   }
 
   function startObserving() {
     stopObserving();
-    if (!isWhitelisted || desk) return;
-    if (settings.autoSense) {
+    if (!isWhitelisted) return;
+    if (desk) {
+      const changed = () => {
+        if (document.hidden || deskTimer) return;
+        deskTimer = setTimeout(() => {
+          deskTimer = null;
+          const next = desk.read();
+          if (next && (next.hash !== lastReading?.hash || next.translations !== lastReading?.translations)) sendContext(next, "page");
+        }, 450);
+      };
+      mutationObserver = new MutationObserver(changed);
+      mutationObserver.observe(document.body, {childList:true, characterData:true, subtree:true});
+      changed();
+    } else {
       observeElements();
       mutationObserver = new MutationObserver(() => observeElements());
       mutationObserver.observe(document.body, { childList: true, subtree: true });
@@ -309,11 +326,15 @@
 
   function fillReplyBox(text, context) {
     if (Boolean(desk) !== (context?.site === "Example Desk")) return {ok:false, reason:"请重新读取当前页面。"};
+    if (!desk && context?.hash && lastReading?.hash !== context.hash) return {ok:false, reason:"页面内容已变化，请重新读取。"};
     const target = desk ? desk.replyInput(context) : {input:findReplyInput()};
     if (target.reason) return {ok:false, reason:target.reason};
     const input = target.input;
     if (!input) {
       return { ok: false, reason: "未找到可见的评论或私信输入框，请先点开页面回复框再试。" };
+    }
+    if ((input.value || input.textContent || "").trim()) {
+      return {ok:false, reason:"回复框已有内容，请先处理现有草稿。"};
     }
     input.focus();
     if (input.tagName === "TEXTAREA" || input.tagName === "INPUT") {
@@ -348,6 +369,7 @@
     if (msg.type === "SCAN_CURRENT_VIEW") {
       if (!isWhitelisted) { sendResponse({ok:false, reason:"请先启用本站点。"}); return false; }
       const payload = scanCurrentView();
+      if (payload) lastReading = payload;
       sendResponse(payload ? { ok: true, payload } : { ok: false, reason: desk ? "请打开有客户文字消息的 Telegram 会话。" : "未提取到有效文本" });
       return true;
     }

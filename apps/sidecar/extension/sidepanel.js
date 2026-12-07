@@ -1,508 +1,465 @@
-const DEFAULT_SETTINGS = {
-  provider: "gemini",
-  apiKey: "",
-  baseUrl: "https://api.openai.com/v1",
-  model: "gemini-2.5-flash",
-  localBridgeUrl: "http://127.0.0.1:8787/analyze",
-  autoSense: true,
-  dwellMs: 3000,
-  showForcedReplyByDefault: false,
-  whitelist: ["xiaohongshu.com", "bilibili.com", "x.com", "twitter.com"]
+import {availableScenes, joinHistory, pageHistory} from "./conversation.mjs";
+
+const $ = id => document.getElementById(id);
+const defaults = {
+  provider:"codex", apiKey:"", baseUrl:"https://api.openai.com/v1", model:"gemini-2.5-flash",
+  localBridgeUrl:"http://127.0.0.1:8787/analyze", autoAnalyze:false, dwellMs:3000,
+  whitelist:["xiaohongshu.com","bilibili.com","x.com","twitter.com"]
 };
+let settings, personas, catalog, calibrationLog;
+const hostTabId = Number(document.documentElement.dataset.hostTab) || null;
+let tabId, pageUrl, hostname, activeAdapter = "web", context, reading;
+const cards = new Map();
+const queue = [];
+let running = 0;
+let tabSequence = 0, autoTimer, ready = false;
+const recentResults = new Map();
+function messageKey(rows) {
+  return JSON.stringify(rows.map(({id,role,text}) => [id,role,text]));
+}
 
-const DEFAULT_PERSONAS = [
-  {
-    id: "me",
-    name: "我",
-    enabled: true,
-    profile: "观察敏锐、思考偏深、慢热克制；开口前习惯多想一步，预演对方反应与边界，常在「想说」和「懒得陷入无意义争论/怕显得刻意」之间权衡。讨厌油腻套路、客套废话和自卖自夸，欣赏真诚、有信息增量和生活热情的人。表达平实、自信、有分寸，短消息 2-4 句围绕单一核心说完，最多带一个自然问题，赞美只落到具体细节。"
-  },
-  {
-    id: "crush",
-    name: "让我心动的女生",
-    enabled: true,
-    profile: "自然大方、有自己的生活节奏与热爱，带点轻快的好奇心与幽默感，不端着也不刻意迎合。对真诚、具体、有观察力的内容容易接住话题，对说教、油腻试探或敷衍夸奖会礼貌保持距离。表达干净利落、带一点生活气和轻幽默，不想聊时会直接点赞或划走。"
-  },
-  {
-    id: "elon",
-    name: "Elon Musk",
-    enabled: true,
-    profile: "第一性原理思维，直击物理现实、底层机制与激励结构；注意力极度稀缺，对低效、官僚流程、空泛说教零容忍，带点极客冷幽默。只对硬核事实、反直觉洞察、系统痛点或够犀利的梗有反应，90% 的情况觉得没必要回。表达极简、直球、零客套，常用极短英文或中文短句、反问或单个判断收尾。"
-  }
-];
-
-let settings = { ...DEFAULT_SETTINGS };
-let personas = [...DEFAULT_PERSONAS];
-let calibrationLog = [];
-let currentContext = null;
-let currentHostname = "";
-let activeTabId = null;
-let activeUrl = "";
-let refreshSequence = 0;
-let analyzing = false;
-
-function resetContext() {
-  currentContext = null;
-  analyzing = false;
+function banner(text, error = false) {
+  $("statusBanner").textContent = text;
+  $("statusBanner").className = text ? "banner" + (error ? " error" : "") : "hidden";
+}
+function node(tag, text, className) {
+  const el = document.createElement(tag);
+  if (text) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+function action(text, fn, primary = false) {
+  const el = node("button", text, primary ? "btn-primary-xs" : "");
+  el.type = "button";
+  el.onclick = fn;
+  return el;
+}
+function option(select, values, selected) {
+  select.replaceChildren(...values.map(([id, label]) => new Option(label, id)));
+  if (values.some(([id]) => id === selected)) select.value = selected;
+}
+function sceneFor(persona, slot) {
+  const list = availableScenes(catalog,activeAdapter,persona.id);
+  const pref = slot.scenes?.[activeAdapter] || settings.sceneChoices?.[activeAdapter + "/" + persona.id];
+  return list.find(s=>s.id === pref) || list.find(s=>s.adapter === activeAdapter) || list[0];
+}
+function isCurrent(card) {
+  return cards.get(card.slot.id) === card && reading === card.reading;
+}
+function reset() {
+  clearTimeout(autoTimer);
+  context = reading = null;
+  cards.clear();
+  queue.length = 0;
   $("contextCard").classList.add("hidden");
-  $("reactionsContainer").replaceChildren();
   $("cockpitLogin").classList.add("hidden");
-}
-
-const $ = (id) => document.getElementById(id);
-
-async function loadState() {
-  const stored = await chrome.storage.local.get(["settings", "personas", "calibrationLog"]);
-  if (stored.settings) settings = { ...DEFAULT_SETTINGS, ...stored.settings };
-  if (stored.personas) personas = stored.personas;
-  if (stored.calibrationLog) calibrationLog = stored.calibrationLog;
-
-  syncUIWithState();
-  await refreshTabStatus();
-
-  const session = await chrome.storage.session.get(["latestContext"]);
-  if (session.latestContext && session.latestContext.tabId === activeTabId && session.latestContext.url === activeUrl) {
-    handleIncomingContext(session.latestContext, activeTabId);
-  }
-}
-
-function syncUIWithState() {
-  $("autoSenseToggle").checked = Boolean(settings.autoSense);
-  $("providerSelect").value = settings.provider;
-  $("apiKeyInput").value = settings.apiKey || "";
-  $("baseUrlInput").value = settings.baseUrl || "https://api.openai.com/v1";
-  $("modelInput").value = settings.model || "gemini-2.5-flash";
-  $("localUrlInput").value = settings.localBridgeUrl || "http://127.0.0.1:8787/analyze";
-  $("dwellSecInput").value = ((Number(settings.dwellMs) || 3000) / 1000).toFixed(1);
-  $("showForcedToggle").checked = Boolean(settings.showForcedReplyByDefault);
-  $("whitelistInput").value = (settings.whitelist || []).join("\n");
-  $("personasJsonInput").value = JSON.stringify(personas, null, 2);
-  toggleProviderFields();
-}
-
-function toggleProviderFields() {
-  const p = $("providerSelect").value;
-  $("apiKeyGroup").classList.toggle("hidden", p === "local");
-  $("baseUrlGroup").classList.toggle("hidden", p !== "openai");
-  $("modelGroup").classList.toggle("hidden", p === "local");
-  $("localUrlGroup").classList.toggle("hidden", p !== "local");
-}
-
-async function getActiveTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  return tab || null;
-}
-
-async function refreshTabStatus() {
-  const sequence = ++refreshSequence;
-  const tab = await getActiveTab();
-  if (sequence !== refreshSequence) return;
-  const changed = activeTabId !== tab?.id || activeUrl !== tab?.url;
-  activeTabId = tab?.id;
-  activeUrl = tab?.url;
-  currentHostname = "";
-  const desk = activeUrl?.startsWith("https://desk.example/");
-  $("socialSettings").classList.toggle("hidden", Boolean(desk));
-  $("deskSettings").classList.toggle("hidden", !desk);
-  $("liveTab").textContent = desk ? "当前会话" : "陪逛反应";
-  $("contextTitle").textContent = desk ? "客户消息" : "当前页面";
-  $("scanNowBtn").textContent = desk ? "读取并起草" : "读取当前屏";
-  $("contextMeta").classList.toggle("hidden", Boolean(desk));
-  $("autoSenseControl").classList.toggle("hidden", Boolean(desk));
-  $("pairBtn").classList.add("hidden");
-  $("addWhitelistBtn").classList.add("hidden");
   $("scanNowBtn").disabled = true;
-  if (changed) {
-    resetContext();
-    setBanner(desk ? "打开 Telegram 会话后，可读取最近一条客户文字消息。" : "停留、划选或手动读取当前内容。");
-  }
-  if (!tab?.id || !/^https?:/.test(activeUrl)) {
-    $("sitePill").textContent = "非网页标签";
-    $("sitePill").className = "pill muted";
-    return;
-  }
+  $("readBtn").disabled = true;
+  $("reactionsContainer").replaceChildren();
+  if (ready) syncCards();
+}
+async function cockpit(endpoint, payload) {
+  let res;
   try {
-    const res = await chrome.tabs.sendMessage(tab.id, { type: "GET_PAGE_STATUS" });
-    if (sequence !== refreshSequence) return;
-    currentHostname = res.hostname;
-    $("pairBtn").classList.toggle("hidden", !res.canPair);
-    $("scanNowBtn").disabled = !res.isWhitelisted || Boolean(desk && !res.thread);
-    if (res.canPair) setBanner("请在已登录 Desk 的 Chrome 中进入「设置 → 授权新设备」完成配对。");
-    if (res.isWhitelisted) {
-      $("sitePill").textContent = desk ? "Example Desk" : res.hostname;
-      $("sitePill").className = "pill ok";
-      $("addWhitelistBtn").classList.add("hidden");
-    } else {
-      $("sitePill").textContent = `未在白名单 · ${res.hostname}`;
-      $("sitePill").className = "pill muted";
-      $("addWhitelistBtn").classList.remove("hidden");
-    }
-  } catch {
-    if (sequence !== refreshSequence) return;
-    const host = new URL(tab.url).hostname;
-    currentHostname = host;
-    $("sitePill").textContent = `刷新页面后生效 · ${host}`;
-    $("sitePill").className = "pill muted";
-    $("addWhitelistBtn").classList.add("hidden");
-  }
+    res = await fetch("http://localhost:8790/api/sidecar/" + endpoint, {
+      method:"POST", credentials:"include", redirect:"error", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(payload), signal:AbortSignal.timeout(endpoint === "context" ? 18000 : 120000)
+    });
+  } catch { throw new Error("无法连接本机驾驶舱或请求超时。"); }
+  if (res.status === 401) throw Object.assign(new Error("请登录本机驾驶舱后重试。"), {needsLogin:true});
+  const result = await res.json();
+  if (!res.ok) throw new Error(result.error || "驾驶舱请求失败。");
+  return result;
 }
-
-function setBanner(text, kind = "muted") {
-  const el = $("statusBanner");
-  if (!text) {
-    el.classList.add("hidden");
-    return;
-  }
-  el.textContent = text;
-  el.className = `banner ${kind}`;
-  el.classList.remove("hidden");
-}
-
-function renderContext(ctx) {
+function showReading(item) {
+  const incoming = item.messages.findLast(m => m.role === "customer");
+  const chinese = incoming?.zh || item.translation;
+  $("ctxText").textContent = chinese || (incoming ? "待翻译" : "暂未读到对方消息");
+  $("ctxAuthor").textContent = item.contactName || item.context.author || "对方";
+  $("ctxSource").textContent = item.source;
   $("contextCard").classList.remove("hidden");
-  $("ctxAuthor").textContent = `${ctx.author} · ${ctx.site}`;
-  const srcMap = { auto: "自动感知", selection: "划选触发", manual: "手动抓取" };
-  $("ctxSource").textContent = srcMap[ctx.triggerSource] || ctx.triggerSource || "";
-  if (ctx.parentText) {
-    $("ctxParent").textContent = ctx.parentText;
-    $("ctxParent").classList.remove("hidden");
-  } else {
-    $("ctxParent").classList.add("hidden");
-  }
-  $("ctxText").textContent = ctx.text;
+  $("translateBtn").classList.toggle("hidden", !incoming || !!chinese);
+  $("translateBtn").disabled = !!item.translating || !item.ready;
+  $("readBtn").disabled = false;
 }
-
-function renderResult(data) {
-  const container = $("reactionsContainer");
-  container.innerHTML = "";
-
-  for (const r of data?.reactions || []) {
-    const card = document.createElement("div");
-    card.className = `persona-card ${r.willReply ? "" : "silent"}`;
-
-    const nameEl = document.createElement("div");
-    nameEl.className = "persona-name";
-    nameEl.textContent = `${r.persona}：`;
-
-    const thoughtEl = document.createElement("div");
-    thoughtEl.className = "persona-line";
-    thoughtEl.innerHTML = `<span class="lbl">（内心想法）</span>${escapeHtml(r.thought || "")}`;
-
-    const actionEl = document.createElement("div");
-    actionEl.className = "persona-line";
-    actionEl.innerHTML = `<span class="lbl">（互动操作）</span>${escapeHtml(r.action || "")}`;
-
-    const replyEl = document.createElement("div");
-    replyEl.className = "persona-line";
-    if (r.willReply && r.reply) {
-      replyEl.innerHTML = `<span class="lbl">（回复）</span>${escapeHtml(r.reply)}`;
-    } else {
-      const forced = r.forcedReply || "（无）";
-      if (settings.showForcedReplyByDefault) {
-        replyEl.innerHTML = `<span class="lbl">（回复）</span>不回。若必须回复：${escapeHtml(forced)}`;
-      } else {
-        replyEl.innerHTML = `<span class="lbl">（回复）</span>不回 `;
-        const btn = document.createElement("button");
-        btn.className = "forced-toggle";
-        btn.textContent = "展开「若必须回复」";
-        const span = document.createElement("span");
-        span.className = "hidden";
-        span.textContent = `若必须回复：${forced}`;
-        btn.addEventListener("click", () => {
-          btn.classList.add("hidden");
-          span.classList.remove("hidden");
-        });
-        replyEl.append(btn, span);
+function updateControls() {
+  $("scanNowBtn").disabled = ![...cards.values()].some(c=>c.key && !c.busy);
+}
+function syncCards() {
+  const slots = settings.slots;
+  const item = reading;
+  const enabled = personas.filter(p=>p.enabled !== false);
+  for (const [id,card] of cards) {
+    if (!slots.some(slot=>slot.id === id)) {card.el.remove(); cards.delete(id);}
+  }
+  for (const slot of slots) {
+    const persona = enabled.find(p=>p.id === slot.personaId) || enabled[0];
+    if (!persona) continue;
+    const scene = sceneFor(persona,slot);
+    const sources = scene.sources?.includes("desk-read-api");
+    const messages = !item ? [] : sources ? item.messages : pageHistory(item.context);
+    const key = item?.ready && messages.some(m=>m.role === "customer")
+      ? JSON.stringify([slot.id,pageUrl,item.context.hash,scene.id,persona.id,persona.profile,settings.provider,settings.model,messageKey(messages)]) : "";
+    const old = cards.get(slot.id);
+    if (old && old.scene.id === scene.id && old.persona.id === persona.id && old.reading === item && old.key === key) continue;
+    const card = {slot,reading:item,context:item?.context,persona,scene,messages,key,attempted:false,
+      contactName:sources ? item?.contactName : "", result:key ? recentResults.get(key) : null};
+    card.el = node("section","","persona-card");
+    card.el.dataset.persona = persona.id;
+    const head = node("div","","persona-head");
+    const who = node("select");
+    who.setAttribute("aria-label","选择人设");
+    option(who,enabled.map(p=>[p.id,p.name]),persona.id);
+    who.onchange = () => {
+      slot.personaId = who.value; slot.scenes = {};
+      chrome.storage.local.set({settings}); syncCards(); scheduleAI();
+    };
+    head.append(who);
+    if (slot !== slots[0]) {
+      const remove = action("移除",()=>{
+        settings.slots = settings.slots.filter(s=>s.id !== slot.id);
+        chrome.storage.local.set({settings}); syncCards();
+      });
+      remove.setAttribute("aria-label","移除这张人设卡");
+      head.append(remove);
+    }
+    const select = node("select");
+    select.setAttribute("aria-label",persona.name + "的场景");
+    option(select,availableScenes(catalog,activeAdapter,persona.id).map(s=>[s.id,s.label]),scene.id);
+    select.onchange = () => {
+      slot.scenes = {...slot.scenes,[activeAdapter]:select.value};
+      chrome.storage.local.set({settings}); syncCards(); scheduleAI();
+    };
+    const sceneRow = node("label","场景","scene-choice"); sceneRow.append(select);
+    card.body = node("div");
+    card.status = node("div",key ? "待分析" : "等待读取消息","role-status");
+    card.status.setAttribute("role","status");
+    card.el.append(head,sceneRow,card.status,card.body);
+    cards.set(slot.id,card);
+    if (old) old.el.replaceWith(card.el);
+    else $("reactionsContainer").append(card.el);
+    if (card.result) {
+      card.status.textContent = ""; render(card,card.result);
+      if (!item.translation && messages.findLast(m=>m.role === "customer")?.text === item.messages.findLast(m=>m.role === "customer")?.text) {
+        item.translation = card.result.incomingZh; showReading(item);
       }
     }
-
-    const calibRow = document.createElement("div");
-    calibRow.className = "calib-row";
-    const fillBtn = document.createElement("button");
-    fillBtn.textContent = "填入此句";
-    fillBtn.addEventListener("click", () => {
-      const text = r.willReply && r.reply ? r.reply : r.forcedReply;
-      if (text) fillReplyInActiveTab(text);
-    });
-    const goodBtn = document.createElement("button");
-    goodBtn.textContent = "像";
-    goodBtn.addEventListener("click", () => logCalibration(r, "good", goodBtn));
-    const badBtn = document.createElement("button");
-    badBtn.textContent = "偏离";
-    badBtn.addEventListener("click", () => logCalibration(r, "off", badBtn));
-
-    calibRow.append(fillBtn, goodBtn, badBtn);
-    card.append(nameEl, thoughtEl, actionEl, replyEl, calibRow);
-    container.appendChild(card);
+  }
+  updateControls();
+}
+function scheduleAI() {
+  clearTimeout(autoTimer);
+  if (settings.autoAnalyze) autoTimer = setTimeout(()=>{
+    if (settings.autoAnalyze) enqueueMissing(true);
+  },Math.max(600,Number(settings.dwellMs)||3000));
+}
+function enqueueMissing(automatic) {
+  const all = [...cards.values()].filter(c=>c.key && !c.busy);
+  const pending = all.filter(c=>!c.result && (!automatic || !c.attempted));
+  const jobs = (pending.length || automatic) ? pending : all;
+  for (const card of jobs) enqueue(card,"","",automatic);
+}
+function enqueue(card, previous, revision, automatic = false) {
+  if (!isCurrent(card) || card.busy || !card.key) return;
+  card.busy = true;
+  card.status.textContent = "等待分析…";
+  queue.push({card,previous,revision,automatic});
+  updateControls(); drain();
+}
+function drain() {
+  while (running < 2 && queue.length) {
+    const job = queue.shift();
+    if (!isCurrent(job.card)) continue;
+    if (job.automatic && !settings.autoAnalyze) {
+      job.card.busy = false; job.card.status.textContent = "待分析"; continue;
+    }
+    running++;
+    analyze(job.card,job.previous,job.revision).finally(()=>{running--; drain(); updateControls();});
   }
 }
-
-async function logCalibration(reaction, verdict, btn) {
-  const note = verdict === "off" ? window.prompt(`标注「${reaction.persona}」哪里不像（可留空）：`, "") : "";
-  calibrationLog.unshift({
-    timestamp: new Date().toISOString(),
-    persona: reaction.persona,
-    verdict,
-    note: note || "",
-    context: currentContext?.text || "",
-    reaction
-  });
-  await chrome.storage.local.set({ calibrationLog: calibrationLog.slice(0, 200) });
-  btn.textContent = verdict === "good" ? "已记：像" : "已记：偏离";
-  btn.disabled = true;
-}
-
-function renderDeskDraft(data) {
-  const draft = data?.draft;
-  if (typeof draft !== "string" || !draft.trim()) {
-    setBanner("没有生成可用的回复草稿，请重试。", "error");
+async function accept(ctx, force = false) {
+  if (!ctx) return;
+  if (!force && context?.hash === ctx.hash) {
+    const latest = ctx.messages?.findLast(row=>row.role === "customer");
+    const row = reading?.messages.findLast(m=>m.role === "customer");
+    if (row && latest?.zh && row.id === latest.id && row.text === latest.text) {
+      row.zh = latest.zh; showReading(reading);
+    }
     return;
   }
-  const card = document.createElement("section");
-  card.className = "persona-card";
-  const title = document.createElement("h2");
-  title.textContent = "回复草稿";
-  const body = document.createElement("p");
-  body.className = "draft";
-  body.textContent = draft;
-  const actions = document.createElement("div");
-  actions.className = "calib-row";
-  const fill = document.createElement("button");
-  fill.className = "btn-primary-xs";
-  fill.textContent = "填入回复框";
-  fill.onclick = () => fillReplyInActiveTab(draft);
-  const revise = document.createElement("button");
-  revise.textContent = "调整草稿";
-  const form = document.createElement("form");
-  form.className = "revision hidden";
-  const input = document.createElement("textarea");
-  input.setAttribute("aria-label", "修改要求");
-  input.placeholder = "希望怎样修改？";
-  input.maxLength = 600;
-  input.required = true;
-  const submit = document.createElement("button");
-  submit.textContent = "按要求重写";
-  form.append(input, submit);
-  revise.onclick = () => { form.classList.toggle("hidden"); if (!form.classList.contains("hidden")) input.focus(); };
-  form.onsubmit = async event => {
-    event.preventDefault();
-    const ctx = currentContext;
-    if (analyzing || !ctx || !input.value.trim()) return;
-    analyzing = true;
-    submit.disabled = true;
-    setBanner("Codex 正在调整草稿…");
+  reset(); context = ctx;
+  const page = pageHistory(ctx);
+  const item = {context:ctx,messages:page,source:"网页",ready:false};
+  reading = item;
+  showReading(item); syncCards(); banner("");
+  // Already-open tabs may still run the previous content script until their next reload.
+  const route = pageUrl?.match(/^https:\/\/desk\.example\/telegram\/([^/?#]+)/);
+  const threadKey = route && decodeURIComponent(route[1]);
+  if (threadKey && (!ctx.threadKey || ctx.threadKey === threadKey)) {
+    ctx.threadKey = threadKey;
     try {
-      const data = await requestDeskDraft(ctx, draft, input.value.trim());
-      if (currentContext === ctx) { renderDeskDraft(data); setBanner(""); }
-    } catch (err) {
-      if (currentContext === ctx) showDraftError(err);
-    } finally {
-      if (currentContext === ctx) analyzing = false;
-      submit.disabled = false;
+      const data = await cockpit("context",{threadKey:ctx.threadKey});
+      if (reading !== item) return;
+      item.messages = joinHistory(page,data.messages); item.contactName = data.contactName || "";
+      item.source = data.messages.length ? (page.length ? "网页 · Desk API" : "Desk API") : "网页 · API 暂无消息";
+    } catch(err) {
+      if (reading !== item) return;
+      item.source = "网页 · API 暂不可用";
+      if (err.needsLogin) $("cockpitLogin").classList.remove("hidden");
     }
-  };
-  actions.append(revise, fill);
-  card.append(title, body);
-  if (data.meaning && data.meaning.trim() !== draft.trim()) {
-    const meaning = document.createElement("details");
-    const label = document.createElement("summary");
-    label.textContent = "中文释义";
-    const translation = document.createElement("p");
-    translation.textContent = data.meaning;
-    meaning.append(label, translation);
-    card.append(meaning);
   }
-  card.append(actions, form);
-  $("reactionsContainer").replaceChildren(card);
+  if (reading !== item) return;
+  const latest = item.messages.findLast(row=>row.role === "customer");
+  if (latest && !latest.zh) {
+    const detected = await chrome.i18n.detectLanguage(latest.text).catch(()=>null);
+    if (reading !== item) return;
+    if (detected?.isReliable && /^zh(?:-|$)/.test(detected.languages?.[0]?.language || "")) latest.zh = latest.text;
+  }
+  item.ready = true;
+  showReading(item); syncCards(); scheduleAI();
 }
-
-async function requestDeskDraft(ctx, previous = "", revision = "") {
-  $("cockpitLogin").classList.add("hidden");
-  let response;
+async function refresh() {
+  if (!ready) return;
+  const seq = ++tabSequence;
+  const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+  if (seq !== tabSequence) return;
+  const changed = tabId !== tab?.id || pageUrl !== tab?.url;
+  if (hostTabId && tab?.id !== hostTabId) { reset(); tabId = null; pageUrl = ""; return; }
+  tabId = tab?.id; pageUrl = tab?.url;
+  if (changed) { reset(); hostname = ""; }
+  $("addWhitelistBtn").classList.add("hidden");
+  $("pairBtn").classList.add("hidden");
+  if (!tabId || !/^https?:/.test(pageUrl)) {
+    $("sitePill").textContent = "非网页标签"; banner("打开支持的网页后即可读取。"); return;
+  }
   try {
-    response = await fetch("http://localhost:8790/api/sidecar/reply", {
-      method: "POST", credentials: "include", redirect: "error",
-      headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({messages:ctx.messages, previous, revision}),
-      signal: AbortSignal.timeout(120000)
-    });
-  } catch {
-    throw new Error("无法连接本机驾驶舱或请求超时，请检查服务后重试。");
-  }
-  if (response.status === 401) {
-    const err = new Error("请在当前浏览器登录本机驾驶舱，然后重新起草。");
-    err.needsLogin = true;
-    throw err;
-  }
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Codex 生成失败。");
-  return data;
-}
+    const status = await chrome.tabs.sendMessage(tabId,{type:"GET_PAGE_STATUS"});
+    if (seq !== tabSequence) return;
+    hostname = status.hostname;
+    const desk = new URL(pageUrl).origin === "https://desk.example";
+    activeAdapter = desk ? "desk-tg" : "web";
 
-function showDraftError(err) {
-  $("cockpitLogin").classList.toggle("hidden", !err.needsLogin);
-  setBanner(err.message, "error");
-}
-
-async function handleIncomingContext(ctx, tabId) {
-  if (!ctx?.text || tabId !== activeTabId) return;
-  if (analyzing && currentContext?.hash === ctx.hash) return;
-  currentContext = ctx;
-  renderContext(ctx);
-  $("reactionsContainer").replaceChildren();
-  analyzing = true;
-  const desk = ctx.site === "Example Desk";
-  setBanner(desk ? "本机 Codex 正在起草回复…" : "人设思考中…");
-  try {
-    if (desk) {
-      const data = await requestDeskDraft(ctx);
-      if (currentContext === ctx) { setBanner(""); renderDeskDraft(data); }
+    $("sitePill").className = "pill " + (status.isWhitelisted ? "ok" : "muted");
+    $("sitePill").textContent = desk ? "Example Desk" : hostname;
+    $("pairBtn").classList.toggle("hidden", !status.canPair);
+    $("addWhitelistBtn").classList.toggle("hidden", status.isWhitelisted);
+    if (!status.isWhitelisted || (desk && !status.thread)) {
+      reset();
+      banner(status.canPair ? "请通过已登录的 Chrome 配对。" : desk ? "打开 Telegram 会话后自动读取。" : "加入白名单后，可自动读取当前内容。");
       return;
     }
-    const res = await chrome.runtime.sendMessage({
-      type: "ANALYZE_CONTEXT", payload: {context:ctx, personas, settings}
-    });
-    if (currentContext !== ctx) return;
-    if (!res?.ok) throw new Error(res?.error || "调用失败");
-    setBanner("");
-    renderResult(res.data);
+    if (!changed && context) return;
+    const res = await chrome.tabs.sendMessage(tabId,{type:"SCAN_CURRENT_VIEW"});
+    if (seq !== tabSequence) return;
+    if (res?.ok) await accept(res.payload);
+    else banner(res?.reason || "等待读取当前内容。");
+  } catch {
+    if (seq === tabSequence) banner("请刷新网页以连接 Sidecar。", true);
+  }
+}
+async function analyze(item, previous, revision) {
+  item.attempted = true;
+  item.status.textContent = revision ? "正在修订…" : "正在分析…";
+  try {
+    const payload = {messages:item.messages.map(({role,text}) => ({role,text})), persona:item.persona,
+      scene:item.scene.id, previous, revision, contactName:item.contactName || "",
+      incomingZh:item.messages.findLast(row=>row.role === "customer")?.zh || ""};
+    let result;
+    if (settings.provider === "codex" || item.scene.library) {
+      result = await cockpit("reply",payload);
+    } else {
+      const res = await chrome.runtime.sendMessage({type:"ANALYZE_CONTEXT",payload:{
+        context:item.context, personas:[item.persona], settings, conversation:payload}});
+      if (!res?.ok) throw new Error(res?.error || "生成失败。");
+      result = res.data;
+    }
+    if (!isCurrent(item)) return;
+    for (const key of ["incomingZh","thoughtZh","actionZh","draftZh","finalZh","targetText","languageZh"]) {
+      if (typeof result[key] !== "string") throw new Error("推理通道未返回完整的中文和目标语结果。");
+    }
+    if (!result.incomingZh || Boolean(result.finalZh.trim()) !== Boolean(result.targetText.trim())) throw new Error("双语内容不完整，请重试。");
+    recentResults.set(item.key,result);
+    if (recentResults.size > 12) recentResults.delete(recentResults.keys().next().value);
+    item.result = result;
+    if (!item.reading.translation && item.messages.findLast(m=>m.role === "customer")?.text === item.reading.messages.findLast(m=>m.role === "customer")?.text) {
+      item.reading.translation = result.incomingZh;
+      showReading(item.reading);
+    }
+    item.status.textContent = "";
+    render(item,result);
+    $("cockpitLogin").classList.add("hidden");
   } catch (err) {
-    if (currentContext === ctx) showDraftError(err);
+    if (isCurrent(item)) {
+      item.status.textContent = err.message;
+      $("cockpitLogin").classList.toggle("hidden",!err.needsLogin);
+    }
   } finally {
-    if (currentContext === ctx) analyzing = false;
+    item.busy = false;
   }
 }
-
-async function fillReplyInActiveTab(text) {
-  const context = currentContext;
-  const tab = await getActiveTab();
-  if (!tab?.id || !context || tab.id !== activeTabId || tab.url !== activeUrl || currentContext !== context) {
-    setBanner("标签页已变化，请重新读取。", "error");
-    return;
-  }
+async function deliver(item,result,copy) {
   try {
-    const res = await chrome.tabs.sendMessage(tab.id, {type:"FILL_REPLY_BOX", text,
-      context:{site:context.site, hash:context.hash}});
-    if (!res?.ok) setBanner(res?.reason || "填框失败", "error");
-    else setBanner("已填入回复框，可在页面核对后发送。");
-  } catch {
-    setBanner("无法连接到当前页面，请刷新页面后重试。", "error");
-  }
+    const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+    if (!isCurrent(item) || item.result !== result || tab?.id !== tabId || tab?.url !== pageUrl) throw new Error("会话已切换，请重新核对。");
+    if (item.scene.sources?.includes("desk-read-api") && !pageHistory(item.context).some(row=>row.role === "customer")) {
+      const updated = await cockpit("context", {threadKey:item.context.threadKey});
+      if (messageKey(updated.messages) !== messageKey(item.messages) || !isCurrent(item)) {
+        if (isCurrent(item)) await accept(item.context,true);
+        throw new Error("会话资料已更新，请重新核对。");
+      }
+    }
+    if (copy) { await navigator.clipboard.writeText(result.targetText); item.status.textContent = "已复制目标语正文。"; return; }
+    const res = await chrome.tabs.sendMessage(tabId,{type:"FILL_REPLY_BOX",text:result.targetText,
+      context:{site:item.context.site,hash:item.context.hash}});
+    if (!res?.ok) throw new Error(res?.reason || "填入失败。");
+    item.status.textContent = "已填入目标语正文，请在网页核对后发送。";
+  } catch (err) { if (isCurrent(item)) item.status.textContent = err.message; }
 }
-
-function downloadFile(filename, content, mime) {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-document.querySelectorAll(".tab").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    $(`tab-${btn.dataset.tab}`).classList.add("active");
-  });
-});
-
-$("providerSelect").addEventListener("change", toggleProviderFields);
-
-$("autoSenseToggle").addEventListener("change", async (e) => {
-  settings.autoSense = e.target.checked;
-  await chrome.storage.local.set({ settings });
-});
-
-$("addWhitelistBtn").addEventListener("click", async () => {
-  if (!currentHostname) return;
-  const parts = currentHostname.split(".");
-  const root = parts.length >= 2 ? parts.slice(-2).join(".") : currentHostname;
-  if (!settings.whitelist.includes(root)) {
-    settings.whitelist = [...settings.whitelist, root];
-    await chrome.storage.local.set({ settings });
-    syncUIWithState();
-    await refreshTabStatus();
+function render(item,r) {
+  const card = item.body;
+  card.replaceChildren();
+  for (const [title,body] of [["内心状态",r.thoughtZh],["建议行动",r.actionZh],["拟回复思路",r.draftZh]]) {
+    if (body) card.append(node("h3",title),node("p",body));
   }
-});
-
-$("pairBtn").addEventListener("click", async () => {
-  const tab = await getActiveTab();
-  if (tab?.url?.startsWith("https://desk.example/")) {
-    await chrome.tabs.sendMessage(tab.id, {type:"PAIR_DESK"});
-    await refreshTabStatus();
+  if (r.finalZh) {
+    card.append(node("h3","最终话术"),node("p",r.finalZh,"draft"));
+    const target = node("details");
+    target.append(node("summary","目标语 · " + r.languageZh),node("p",r.targetText));
+    card.append(target);
   }
-});
+  const form = node("form","","revision hidden");
+  const input = node("textarea"); input.placeholder = "用中文说明修改要求"; input.required = true; input.maxLength = 600;
+  input.setAttribute("aria-label","修改要求");
+  form.append(input,node("button","按要求重写"));
+  form.onsubmit = e => { e.preventDefault(); if (input.value.trim()) enqueue(item,r.finalZh,input.value.trim()); };
+  const buttons = node("div","","calib-row");
+  buttons.append(action("调整",()=>{form.classList.toggle("hidden");input.focus();}));
+  if (r.targetText) buttons.append(action("复制",()=>deliver(item,r,true)),action("填入回复框",()=>deliver(item,r,false),true));
+  card.append(buttons,form);
+  if (!item.scene.library) {
+    const feedback = node("div","","calib-row");
+    for (const [label,verdict] of [["像","good"],["偏离","off"]]) {
+      const btn = action(label,async ()=>{
+        calibrationLog.unshift({persona:item.persona.name,verdict,context:r.incomingZh,timestamp:new Date().toISOString(),
+          reaction:{thought:r.thoughtZh,action:r.actionZh,willReply:!!r.finalZh,reply:r.finalZh}});
+        calibrationLog = calibrationLog.slice(0,200);
+        await chrome.storage.local.set({calibrationLog}); btn.disabled = true;
+      });
+      feedback.append(btn);
+    }
+    card.append(feedback);
+  }
 
-$("scanNowBtn").addEventListener("click", async () => {
-  const tab = await getActiveTab();
-  if (!tab?.id) return;
+}
+function providerFields() {
+  const p = $("providerSelect").value;
+  $("apiKeyGroup").classList.toggle("hidden", !["openai","gemini"].includes(p));
+  $("baseUrlGroup").classList.toggle("hidden", p !== "openai");
+  $("modelGroup").classList.toggle("hidden", !["openai","gemini"].includes(p));
+  $("localUrlGroup").classList.toggle("hidden", p !== "local");
+}
+function syncSettings() {
+  $("autoSenseToggle").checked = settings.autoAnalyze;
+  $("providerSelect").value = settings.provider;
+  $("apiKeyInput").value = settings.apiKey;
+  $("baseUrlInput").value = settings.baseUrl;
+  $("localUrlInput").value = settings.localBridgeUrl;
+  $("modelInput").value = settings.model;
+  $("dwellSecInput").value = settings.dwellMs / 1000;
+  $("whitelistInput").value = settings.whitelist.join("\n");
+  $("personasJsonInput").value = JSON.stringify(personas,null,2);
+  providerFields();
+}
+$("autoSenseToggle").onchange = async e => {
+  settings.autoAnalyze = e.target.checked;
+  await chrome.storage.local.set({settings});
+  scheduleAI();
+};
+$("addPersonaBtn").onclick = () => {
+  const enabled = personas.filter(p=>p.enabled !== false);
+  const persona = enabled.find(p=>!settings.slots.some(s=>s.personaId === p.id)) || enabled[0];
+  if (!persona) return;
+  settings.slots.push({id:crypto.randomUUID(),personaId:persona.id});
+  chrome.storage.local.set({settings}); syncCards(); scheduleAI();
+  $("reactionsContainer").lastElementChild?.querySelector("select")?.focus();
+};
+if (hostTabId) {
+  $("closeDock").classList.remove("hidden");
+  $("closeDock").onclick = () => chrome.runtime.sendMessage({type:"CLOSE_PAGE_DOCK"});
+}
+$("scanNowBtn").onclick = () => enqueueMissing(false);
+$("readBtn").onclick = async () => {
+  const id = tabId, url = pageUrl;
   try {
-    const res = await chrome.tabs.sendMessage(tab.id, { type: "SCAN_CURRENT_VIEW" });
-    if (tab.id !== activeTabId || tab.url !== activeUrl) return;
-    if (res?.ok) handleIncomingContext(res.payload, tab.id);
-    else { resetContext(); setBanner(res?.reason || "当前屏幕未识别到内容", "error"); }
-  } catch {
-    setBanner("无法读取当前页面，请刷新网页后再试。", "error");
-  }
-});
-
-$("saveConfigBtn").addEventListener("click", async () => {
+    const res = await chrome.tabs.sendMessage(id,{type:"SCAN_CURRENT_VIEW"});
+    if (id === tabId && url === pageUrl && res?.ok) await accept(res.payload,true);
+  } catch { banner("请刷新网页后重试。",true); }
+};
+$("translateBtn").onclick = async () => {
+  const item = reading;
+  const latest = item?.messages.findLast(m=>m.role === "customer");
+  if (!latest || item.translating) return;
+  item.translating = true; showReading(item);
   try {
-    const parsedPersonas = JSON.parse($("personasJsonInput").value);
-    if (!Array.isArray(parsedPersonas)) throw new Error("人设配置必须是 JSON 数组");
-    personas = parsedPersonas;
-    settings = {
-      ...settings,
-      provider: $("providerSelect").value,
-      apiKey: $("apiKeyInput").value.trim(),
-      baseUrl: $("baseUrlInput").value.trim() || "https://api.openai.com/v1",
-      model: $("modelInput").value.trim() || "gemini-2.5-flash",
-      localBridgeUrl: $("localUrlInput").value.trim() || "http://127.0.0.1:8787/analyze",
-      dwellMs: Math.max(1000, Math.round(Number($("dwellSecInput").value || 3) * 1000)),
-      showForcedReplyByDefault: $("showForcedToggle").checked,
-      whitelist: $("whitelistInput")
-        .value.split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    };
-    await chrome.storage.local.set({ settings, personas });
-    syncUIWithState();
-    $("configMsg").textContent = "设置已保存";
-    setTimeout(() => ($("configMsg").textContent = ""), 2000);
-    await refreshTabStatus();
-  } catch (err) {
-    $("configMsg").textContent = `保存失败：${err.message}`;
+    const res = await cockpit("reply",{task:"translate",text:latest.text});
+    if (reading === item) item.translation = res.incomingZh;
+  } catch(err) {
+    if (reading === item) { banner(err.message,true); if(err.needsLogin) $("cockpitLogin").classList.remove("hidden"); }
+  } finally { item.translating = false; if (reading === item) showReading(item); }
+};
+$("providerSelect").onchange = providerFields;
+$("saveConfigBtn").onclick = async () => {
+  try {
+    const parsed = JSON.parse($("personasJsonInput").value);
+    if (!Array.isArray(parsed) || !parsed.some(p => p.enabled !== false) ||
+        parsed.some(p => !p.id || !p.name || typeof p.profile !== "string") ||
+        new Set(parsed.map(p => p.id)).size !== parsed.length) throw new Error("人设需要唯一 ID、名称和描述，并启用至少一个。");
+    personas = parsed;
+    Object.assign(settings,{provider:$("providerSelect").value,apiKey:$("apiKeyInput").value.trim(),
+      baseUrl:$("baseUrlInput").value.trim(),localBridgeUrl:$("localUrlInput").value.trim(),model:$("modelInput").value.trim(),
+      whitelist:$("whitelistInput").value.split("\n").map(x=>x.trim()).filter(Boolean),
+      dwellMs:Math.max(1000,Math.min(15000,Number($("dwellSecInput").value)*1000 || 3000))});
+    await chrome.storage.local.set({settings,personas}); syncSettings(); reset(); await refresh();
+    $("configMsg").textContent = "设置已保存。";
+  } catch(err) { $("configMsg").textContent = err.message; }
+};
+$("addWhitelistBtn").onclick = async () => {
+  if (!hostname) return;
+  settings.whitelist = [...new Set([...settings.whitelist,hostname])];
+  await chrome.storage.local.set({settings}); syncSettings(); await refresh();
+};
+$("pairBtn").onclick = async () => {
+  const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+  if (tab?.id === tabId && tab.url?.startsWith("https://desk.example/")) await chrome.tabs.sendMessage(tab.id,{type:"PAIR_DESK"});
+};
+$("exportCalibBtn").onclick = () => {
+  const md = calibrationLog.map(c => "### " + c.persona + " · " + c.verdict + "\n" + c.timestamp + "\n" +
+    [c.context,c.reaction?.thought,c.reaction?.action,c.reaction?.reply || c.reaction?.forcedReply,c.note].filter(Boolean).join("\n")).join("\n\n");
+  const url = URL.createObjectURL(new Blob([md || "暂无记录"],{type:"text/markdown"}));
+  const link = node("a"); link.href=url; link.download="sidecar-calibration.md"; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+document.querySelectorAll(".tab").forEach(btn => btn.onclick = () => {
+  document.querySelectorAll(".tab").forEach(el=>el.classList.toggle("active",el===btn));
+  document.querySelectorAll(".tab-panel").forEach(el=>el.classList.toggle("active",el.id==="tab-"+btn.dataset.tab));
+});
+chrome.runtime.onMessage.addListener((msg,sender) => {
+  if (ready && msg.type === "CONTEXT_DETECTED" && sender.tab?.id === tabId && sender.tab?.url === pageUrl &&
+      activeAdapter) accept(msg.payload);
+});
+chrome.tabs.onActivated.addListener(refresh);
+chrome.tabs.onUpdated.addListener((id,info) => { if (id === tabId && (info.url || info.status === "complete")) refresh(); });
+
+async function init() {
+  const stored = await chrome.storage.local.get(["settings","personas","calibrationLog"]);
+  settings = {...defaults,...stored.settings};
+  const load = file => fetch(chrome.runtime.getURL("config/" + file + ".json")).then(r=>r.json());
+  personas = stored.personas || await load("personas");
+  if (!settings.slots?.length) {
+    const ids = settings.personaIds?.length ? settings.personaIds : [settings.personaId || "me"];
+    settings.slots = ids.map((personaId,i)=>({id:"slot-"+i,personaId}));
   }
-});
-
-$("exportCalibBtn").addEventListener("click", () => {
-  const md = calibrationLog
-    .map(
-      (c) =>
-        `### ${c.persona} [${c.verdict}] ${c.timestamp}\n上下文：${c.context}\n内心想法：${c.reaction.thought}\n互动操作：${c.reaction.action}\n回复：${c.reaction.willReply ? c.reaction.reply : `不回（若必回：${c.reaction.forcedReply}）`}\n批注：${c.note || "无"}\n`
-    )
-    .join("\n");
-  downloadFile(`sidecar-calibration-${Date.now()}.md`, md || "暂无校准记录", "text/markdown");
-});
-
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg.type === "CONTEXT_DETECTED" && sender.tab?.url === activeUrl) handleIncomingContext(msg.payload, sender.tab.id);
-});
-
-chrome.tabs.onActivated.addListener(refreshTabStatus);
-chrome.tabs.onUpdated.addListener((_id, info) => {
-  if (_id === activeTabId && (info.url || info.status === "complete")) refreshTabStatus();
-});
-
-loadState();
+  catalog = await load("conversations");
+  calibrationLog = stored.calibrationLog || [];
+  syncSettings(); ready = true; syncCards(); await refresh();
+}
+init().catch(err=>banner(err.message,true));
