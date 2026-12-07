@@ -141,7 +141,7 @@ function cardKey(slot, item, scene, persona, messages) {
   return item?.ready && messages.some(m=>m.role === "customer")
       ? JSON.stringify([slot.id,item.context.threadKey || pageUrl,sceneKey,persona.id,persona.profile,persona.replyInstructions || "",
         item.contactName || "",...(scene.sources?.includes("desk-read-api") && item.registration?.state ? [item.registration] : []),...((settings.provider === "codex" || scene.library)
-          ? ["codex","gpt-6.2-sol","high","ultrafast"]
+          ? ["codex","gpt-6.2-sol","high","ultrafast","draft-role-v1"]
           : [settings.provider,settings.model,settings.baseUrl,settings.localBridgeUrl]),messageKey(messages)]) : "";
 }
 function syncCards(manualAnalyze = false) {
