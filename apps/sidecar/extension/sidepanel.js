@@ -135,7 +135,7 @@ function syncCards() {
     const key = item?.ready && messages.some(m=>m.role === "customer")
       ? JSON.stringify([slot.id,item.context.threadKey || pageUrl,sceneKey,persona.id,persona.profile,persona.replyInstructions || "",
         item.contactName || "",...(sources && item.registration?.state ? [item.registration] : []),...((settings.provider === "codex" || scene.library)
-          ? ["codex","gpt-6.2-astra","high","fast"]
+          ? ["codex","gpt-6.2-sol","high","ultrafast"]
           : [settings.provider,settings.model,settings.baseUrl,settings.localBridgeUrl]),messageKey(messages)]) : "";
     const old = cards.get(slot.id);
     if (old && old.scene.id === scene.id && old.persona.id === persona.id && old.reading === item && old.key === key) continue;
