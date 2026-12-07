@@ -1,3 +1,4 @@
+import {setupGuide, validPersonas} from "./setup.mjs";
 import {validateBaseUrl} from "./remote-url.mjs";
 import {availableScenes, awaitingReply, sameReading, holdReading, continuedReply, pageHistory, replyParts} from "./conversation.mjs";
 
@@ -18,8 +19,10 @@ const QUICK_REVISIONS = [
   ["柔和点", "语气更温和自然一点，保留原意"]
 ];
 let remoteToken = "";
-let settings, personas, catalog, calibrationLog;
-let dwellMs;
+let setup;
+let settings, personas, baseCatalog = [], catalog = [], calibrationLog;
+const domainQuickRevisions = new Map();
+let dwellMs, activeDomain;
 let tabId, pageUrl, hostname, activeAdapter = "web", context, reading;
 const cards = new Map();
 // Queued and running work belongs to its source conversation across page changes.
@@ -60,7 +63,7 @@ function option(select, values, selected) {
   if (values.some(([id]) => id === selected)) select.value = selected;
 }
 function bindScene() {
-  const list = availableScenes(catalog,activeAdapter);
+  const list = availableScenes(catalog,activeAdapter).filter(s=>!s.domain || !s.adapter?.startsWith("desk-") || s.domain === activeDomain);
   const preference = settings.activeScenes[activeAdapter];
   const scene = list.find(s=>s.id === preference) || list.find(s=>s.adapter !== "any") || list[0];
   option($("sceneSelect"),list.map(s=>[s.id,s.label]),scene.id);
@@ -80,9 +83,11 @@ function updateBgJobs() {
   pill.textContent = background ? `后台 ${background}` : "";
   pill.classList.toggle("hidden", !background);
 }
-function setSettingsOpen(open) {
-  settingsOpen = open;
-  $("tab-live").classList.toggle("active", !open);
+function navigate(view) {
+  const open = view === "config";
+  settingsOpen = view !== "live";
+  $("tab-setup").classList.toggle("active",view === "setup");
+  $("tab-live").classList.toggle("active", view === "live");
   $("tab-config").classList.toggle("active", open);
   const btn = $("settingsToggleBtn");
   btn.setAttribute("aria-pressed", String(open));
@@ -131,21 +136,50 @@ async function bridge(endpoint, payload) {
   if (!response.ok) throw new Error(data.error || "本机伴侣请求失败。");
   return data;
 }
-async function localReady() {
-  try {
-    const res = await fetch(bridgeUrl + "status", {cache:"no-store", redirect:"error", signal:AbortSignal.timeout(1200)});
-    const data = await res.json();
-    if (res.ok && data.service === "sidecar" && data.codex) {
-      setBridgeStatus("本机 Codex CLI 可用");
-      return true;
+function mergeDomainExtensions(domains) {
+  if (!Array.isArray(domains) || !baseCatalog.length) return;
+  const merged = [...baseCatalog];
+  const seen = new Set(merged.map(s => s.id));
+  domainQuickRevisions.clear();
+  for (const dom of domains) {
+    if (Array.isArray(dom?.quickRevisions) && dom.quickRevisions.length) {
+      domainQuickRevisions.set(dom.id, dom.quickRevisions);
     }
-  } catch { /* The companion is optional. */ }
-  setBridgeStatus("本机伴侣或 CLI 未就绪，可使用远端兜底");
-  return false;
+    for (const scene of dom?.scenes || []) {
+      if (scene?.id && !seen.has(scene.id)) {
+        seen.add(scene.id);
+        merged.push(scene);
+      }
+    }
+  }
+  const changed = JSON.stringify(merged) !== JSON.stringify(catalog);
+  catalog = merged;
+  if (changed && ready) { bindScene(); syncCards(); }
+}
+async function localReady() {
+  let status;
+  try {
+    const res = await fetch(bridgeUrl + "status", {cache:"no-store", redirect:"error", signal:AbortSignal.timeout(1600)});
+    const data = await res.json();
+    if (res.ok && data.service === "sidecar") {
+      const catalog = await bridge("catalog", {});
+      status = {...data, domains:catalog.domains};
+    }
+  } catch { /* A disconnected companion is a supported configuration. */ }
+  setup.environment(status, Boolean(remoteToken));
+  mergeDomainExtensions(setup.selectedDomains());
+  if (status) await setup.reconcile();
+  setBridgeStatus(status?.codex ? "本机 Codex CLI 可用" : "本机伴侣或 CLI 未就绪，可使用远端兜底");
+  return Boolean(status?.codex);
 }
 async function generate(payload, config) {
   if (await localReady()) {
     return bridge("reply", {conversation:payload, model:config.localModel, reasoning:config.reasoning, tier:config.tier});
+  }
+  if (payload.domain && payload.domain !== "general") {
+    const reference = await bridge("reference", {domain:payload.domain, files:payload.domainFiles,
+      query:payload.messages?.findLast(m=>m.role === "customer")?.text || ""});
+    payload.domainReference = reference;
   }
   const res = await chrome.runtime.sendMessage({type:"REMOTE_ANALYZE", payload:{conversation:payload,
     settings:{remoteToken, fallbackProvider:config.fallbackProvider, remoteModel:config.remoteModel, baseUrl:config.baseUrl}}});
@@ -200,7 +234,7 @@ function updateControls() {
 }
 function cardKey(slot, item, scene, persona, messages) {
   if (!item?.ready || !messages.some(m => m.role === "customer")) return "";
-  return JSON.stringify([slot.id, item.url, item.context.hash, scene, persona, settings.localModel,
+  return JSON.stringify([slot.id, item.url, item.context.hash, scene, persona, setup.revision, settings.localModel,
     settings.reasoning, settings.tier, settings.fallbackProvider, settings.remoteModel, settings.baseUrl, messageKey(messages)]);
 }
 function syncCards(manualAnalyze = false) {
@@ -452,21 +486,24 @@ async function refresh() {
     const status = await chrome.tabs.sendMessage(tabId,{type:"GET_PAGE_STATUS"});
     if (seq !== tabSequence) return;
     hostname = status.hostname;
+    const desk = status.desk;
+    activeDomain = status.domain;
+    activeAdapter = status.adapter || "web";
     bindScene();
 
     $("sitePill").className = "site-dot " + (status.isWhitelisted ? "ok" : "muted");
-    $("sitePill").title = hostname;
+    $("sitePill").title = status.site || hostname;
     $("addWhitelistBtn").classList.toggle("hidden", status.isWhitelisted);
-    if (!status.isWhitelisted) {
+    if (!status.isWhitelisted || (desk && !status.thread)) {
       reset();
-      banner(`${hostname} 未在白名单中。`);
+      banner(desk ? "点开 Telegram 或邮件会话后自动读取。" : `${hostname} 未在白名单中。`);
       return;
     }
-    if (!changed && context) return;
+    if (!changed && context && (!desk || context.adapter === activeAdapter)) return;
     const res = await chrome.tabs.sendMessage(tabId,{type:"SCAN_CURRENT_VIEW"});
     if (seq !== tabSequence) return;
     if (res?.ok) await accept(res.payload);
-    else banner(res?.reason || "暂未检测到可读取的消息。");
+    else banner(res?.reason || "暂未读到内容：请在网页选中一段文字或点右上角刷新，再点「分析当前对话」。");
   } catch {
     if (seq === tabSequence) banner("请刷新网页以连接 Sidecar。", true);
   }
@@ -498,9 +535,12 @@ async function analyze({key, card:item, previous, revision, change, providerSett
     const pending = revision && item.result ? replyParts(item.result).slice(delivered.length) : [];
     const history = item.deliveryReading?.messages || item.messages;
     const payload = {messages:history.map(({zh,...message}) => message), persona:item.persona,
+      domain:item.scene.domain || "general",
       scene:item.scene.id, thread:threadOf(item), previous, revision, previousTarget:pending.map(p=>p.target).join("\n\n"),
       previousLanguage:revision ? item.result?.languageZh || "" : "", contactName:item.contactName || "",
       incomingZh:history.findLast(row=>row.role === "customer")?.zh || ""};
+    payload.domainFiles = setup.files(item.scene.domain);
+    payload.importedKnowledge = setup.knowledge();
     payload.channel = item.scene.channel;
     payload.instruction = item.scene.instruction;
     let result = await generate(payload, providerSettings);
@@ -636,7 +676,8 @@ function render(item,r) {
       enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
     };
     const chips = node("div","","quick-chips");
-    const quickBtns = QUICK_REVISIONS.map(([label,prompt]) => {
+    const revisions = [...QUICK_REVISIONS, ...(domainQuickRevisions.get(item.scene.domain) || [])];
+    const quickBtns = revisions.map(([label,prompt]) => {
       const btn = action(label,()=>submitRevision(prompt),"quick-chip");
       chips.append(btn);
       return btn;
@@ -714,7 +755,7 @@ function syncSettings() {
   syncDelayPresets();
   providerFields();
 }
-$("settingsToggleBtn").onclick = () => setSettingsOpen(!settingsOpen);
+$("settingsToggleBtn").onclick = () => navigate(settingsOpen ? "live" : "config");
 $("autoSenseToggle").onchange = async e => {
   settings.autoAnalyze = e.target.checked;
   scheduleAI();
@@ -807,9 +848,7 @@ $("saveConfigBtn").onclick = async () => {
     const delay = $("dwellSecInput");
     if (!delay.reportValidity()) return;
     const parsed = JSON.parse($("personasJsonInput").value);
-    if (!Array.isArray(parsed) || !parsed.some(p => p.enabled !== false) ||
-        parsed.some(p => !p.id || !p.name || typeof p.profile !== "string") ||
-        new Set(parsed.map(p => p.id)).size !== parsed.length) throw new Error("人设需要唯一 ID、名称和描述，并启用至少一个。");
+    if (!validPersonas(parsed)) throw new Error("人设需要唯一 ID、名称和描述，并启用至少一个。");
     const baseUrl = $("baseUrlInput").value.trim() || defaults.baseUrl;
     if ($("providerSelect").value === "openai") validateBaseUrl(baseUrl);
     const localModel = $("localModel").value.trim() || defaults.localModel;
@@ -851,13 +890,12 @@ chrome.tabs.onActivated.addListener(refresh);
 chrome.tabs.onUpdated.addListener((id,info) => { if (id === tabId && (info.url || info.status === "complete")) refresh(); });
 
 async function init() {
-  localReady();
   remoteToken = localStorage.getItem("sidecar-remote-key") || "";
   flushEvents(bridge).catch(()=>{});
   window.addEventListener("online",()=>flushEvents(bridge).catch(()=>{}));
   setInterval(()=>flushEvents(bridge).catch(()=>{}),60000);
   await pruneResults(chrome.storage.local).catch(()=>{});
-  const stored = await chrome.storage.local.get(["settings","personas","calibrationLog","dwellMs"]);
+  const stored = await chrome.storage.local.get(["settings","personas","calibrationLog","dwellMs","setupState"]);
   settings = {...defaults,...stored.settings};
   dwellMs = stored.dwellMs ?? settings.dwellMs;
 
@@ -870,8 +908,29 @@ async function init() {
   if (!settings.activeScenes) {
     settings.activeScenes = {};
   }
-  catalog = await load("scenes");
+  baseCatalog = await load("scenes");
+  catalog = [...baseCatalog];
   calibrationLog = stored.calibrationLog || [];
-  syncSettings(); bindScene(); ready = true; syncCards(); await refresh();
+  setup = setupGuide({settings, defaultSites:defaults.whitelist, getPersonas:()=>personas,
+    setPersonas:list=>{personas=list;}, check:localReady, navigate,
+    getRemoteConfig:()=>({provider:settings.fallbackProvider, key:remoteToken, baseUrl:settings.baseUrl, model:settings.remoteModel}),
+    saveRemoteConfig:async ({provider, key, baseUrl, model})=>{
+      const nextBase = baseUrl || defaults.baseUrl;
+      if (provider === "openai") validateBaseUrl(nextBase);
+      remoteToken = key;
+      localStorage.setItem("sidecar-remote-key", remoteToken);
+      Object.assign(settings, {fallbackProvider:provider, baseUrl:nextBase, remoteModel:model});
+      await chrome.storage.local.set({settings});
+      syncSettings();
+      await localReady();
+    },
+    apply:async domains=>{
+      mergeDomainExtensions(domains);
+      syncSettings(); bindScene(); reset(); await refresh();
+    }});
+  setup.restore(stored.setupState);
+  await localReady();
+  syncSettings(); bindScene(); ready = true; syncCards();
+  navigate(setup.done ? "live" : "setup"); await refresh();
 }
 init().catch(err=>banner(err.message,true));

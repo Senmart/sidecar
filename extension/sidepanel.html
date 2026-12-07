@@ -67,6 +67,173 @@
       <button type="button" id="addPersonaBtn" class="add-persona">+ 新增人设</button>
     </section>
 
+    <section id="tab-setup" class="tab-panel setup-view" aria-label="环境检查与新手引导">
+      <section class="card settings-card blueprint-card">
+        <div class="settings-row">
+          <div>
+            <h2>Sidecar 运行蓝图</h2>
+            <p class="muted-copy">先打通推理通道，再按需挂载资料与站点。</p>
+          </div>
+          <span id="blueprintModeBadge" class="blueprint-badge warn">待配置</span>
+        </div>
+        <div class="blueprint-flow" aria-label="工作流程">
+          <div class="bp-step ok">
+            <span class="bp-num">1</span>
+            <span class="bp-label">读取网页</span>
+          </div>
+          <span class="bp-arrow" aria-hidden="true">→</span>
+          <div id="bpStepModel" class="bp-step warn">
+            <span class="bp-num">2</span>
+            <span class="bp-label">AI 拟稿</span>
+          </div>
+          <span class="bp-arrow" aria-hidden="true">→</span>
+          <div class="bp-step ok">
+            <span class="bp-num">3</span>
+            <span class="bp-label">人工填入</span>
+          </div>
+        </div>
+        <p id="envPrivacyDesc" class="env-desc blueprint-privacy">正在检查当前通道与资料边界…</p>
+      </section>
+
+      <section class="card settings-card">
+        <div class="settings-row">
+          <div class="step-heading">
+            <span class="step-pill">第 1 步 · 必填</span>
+            <h2>打通推理通道（二选一）</h2>
+          </div>
+          <button type="button" id="recheckEnvBtn" class="btn-chip">重新检测</button>
+        </div>
+
+        <div class="env-list">
+          <div class="env-row">
+            <span id="envBridgeDot" class="env-dot"></span>
+            <div class="env-meta">
+              <div class="env-title">方式 A · 本机伴侣 + Codex</div>
+              <div id="envBridgeDesc" class="env-desc">检测中…</div>
+            </div>
+          </div>
+
+          <div id="bridgeCmdBox" class="cmd-box hidden">
+            <div class="cmd-box-head">
+              <span class="env-desc">在终端输入 <code>pwd</code> 查看当前位置。用 <code>cd</code> 切换到含有 <code>bridge/</code> 的 Sidecar 源码目录。</span>
+            </div>
+            <div class="revision-form">
+              <input type="text" id="bridgeCmdInput" class="revision-input mono" value="cd &quot;/path/to/sidecar&quot; && python3 bridge/server.py" aria-label="启动本机伴侣的完整终端命令" />
+              <button type="button" id="copyBridgeCmdBtn" class="btn-pill revision-submit">复制命令</button>
+            </div>
+            <div class="cmd-hint">把示例路径换成实际路径。macOS 可在终端输入 <code>cd </code>，将源码文件夹拖到终端后按回车，再执行 <code>python3 bridge/server.py</code>。在侧栏点「重新检测」。</div>
+          </div>
+
+          <div class="env-row">
+            <span id="envModelDot" class="env-dot"></span>
+            <div class="env-meta">
+              <div class="env-title">当前推理通道与耗时</div>
+              <div id="envModelDesc" class="env-desc">检测中…</div>
+            </div>
+          </div>
+        </div>
+
+        <details id="setupApiDetails" class="setup-api-details">
+          <summary id="setupApiSummary">方式 B · 或使用远端 API（无需启动本机伴侣）</summary>
+          <div class="setup-api-body">
+            <p class="muted-copy">填写服务商的 API 配置。拟稿时，当前对话与选中的参考资料会发往所用服务商。</p>
+            <div class="form-group">
+              <label for="setupProviderSelect">API 通道</label>
+              <select id="setupProviderSelect">
+                <option value="openai">OpenAI 兼容接口</option>
+                <option value="gemini">Gemini</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="setupApiKeyInput">API Key</label>
+              <input type="password" autocomplete="off" id="setupApiKeyInput" placeholder="sk-... 或 AIza..." />
+            </div>
+            <div id="setupBaseUrlGroup" class="form-group">
+              <label for="setupBaseUrlInput">接口地址</label>
+              <input id="setupBaseUrlInput" placeholder="https://api.openai.com/v1" />
+            </div>
+            <div class="form-group">
+              <label for="setupModelInput">远端模型（可选，有需要可填写服务商提供的名称）</label>
+              <input id="setupModelInput" placeholder="如 gpt-4o-mini / gemini-2.5-flash" />
+            </div>
+            <div class="settings-footer">
+              <button type="button" id="saveSetupApiBtn" class="btn-pill btn-primary-xs">保存 API 配置</button>
+              <span id="setupApiMsg" class="config-msg" role="status"></span>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section id="setupDomainsCard" class="card settings-card hidden">
+        <div class="step-heading">
+          <span class="step-pill optional">第 2 步 · 本机专属</span>
+          <h2>本机领域包（仅本机可见）</h2>
+        </div>
+        <p class="muted-copy">已发现本机领域包。勾选后可分别控制哪些参考文件参与拟稿、哪些站点启用精准会话读写与填框。</p>
+        <div id="setupDomainsList" class="env-list"></div>
+      </section>
+
+      <section class="card settings-card">
+        <div class="step-heading">
+          <span class="step-pill optional">第 2 步 · 可选</span>
+          <h2>通用网页白名单与内置配置</h2>
+        </div>
+        <p class="muted-copy">已内置 3 个通用场景与 3 个人设，不额外导入也可直接用。勾选常用站点或添加域名即可划词/读正文。</p>
+        <div id="setupSitesGrid" class="site-chip-grid"></div>
+        <div class="revision-form setup-site-add">
+          <input type="text" id="setupSiteInput" class="revision-input" placeholder="添加域名，如 zhihu.com" aria-label="添加白名单域名" />
+          <button type="button" id="setupSiteAddBtn" class="btn-pill revision-submit">添加</button>
+        </div>
+
+        <details class="setup-optional-import">
+          <summary>可选：手动导入话术库、背景资料或人设 JSON</summary>
+          <div class="import-list">
+            <div class="import-item">
+              <div class="env-meta">
+                <div class="env-title">话术库（.md / .txt）</div>
+                <div id="importLibStatus" class="env-desc">未导入</div>
+              </div>
+              <div class="import-btns">
+                <button type="button" id="importLibBtn" class="btn-chip">导入</button>
+                <button type="button" id="clearLibBtn" class="btn-chip hidden">清空</button>
+              </div>
+              <input type="file" id="importLibFile" class="hidden" accept=".md,.txt,text/markdown,text/plain" />
+            </div>
+
+            <div class="import-item">
+              <div class="env-meta">
+                <div class="env-title">背景资料 / 规则（支持多选）</div>
+                <div id="importDocsStatus" class="env-desc">未导入</div>
+              </div>
+              <div class="import-btns">
+                <button type="button" id="importDocsBtn" class="btn-chip">导入</button>
+                <button type="button" id="clearDocsBtn" class="btn-chip hidden">清空</button>
+              </div>
+              <input type="file" id="importDocsFile" class="hidden" multiple accept=".md,.txt,.json,text/markdown,text/plain,application/json" />
+            </div>
+
+            <div class="import-item">
+              <div class="env-meta">
+                <div class="env-title">人设配置（.json）</div>
+                <div id="importPersonasStatus" class="env-desc">使用内置 3 个人设</div>
+              </div>
+              <div class="import-btns">
+                <button type="button" id="importPersonasBtn" class="btn-chip">导入</button>
+                <button type="button" id="exportPersonasBtn" class="btn-chip">模板</button>
+              </div>
+              <input type="file" id="importPersonasFile" class="hidden" accept=".json,application/json" />
+            </div>
+          </div>
+        </details>
+        <div id="setupMsg" class="config-msg" role="status"></div>
+      </section>
+
+      <div class="setup-actions">
+        <button type="button" id="finishSetupBtn" class="btn-pill btn-primary-xs" disabled>开始使用</button>
+        <button type="button" id="skipSetupBtn" class="btn-pill">稍后配置</button>
+      </div>
+    </section>
+
     <section id="tab-config" class="tab-panel settings-view">
       <section class="card settings-card">
         <div class="settings-row">
@@ -74,6 +241,7 @@
             <h2>本机 Codex 优先</h2>
             <p id="bridgeStatusText" class="muted-copy">检测本机伴侣…</p>
           </div>
+          <button type="button" id="openSetupBtn" class="btn-chip">环境检查与引导</button>
         </div>
         <div class="form-group"><label for="localModel">本机模型 · 默认 gpt-6.2-sol</label><input id="localModel" value="gpt-6.2-sol"></div>
         <div class="form-group"><label for="reasoning">思考强度 · 默认 high</label><select id="reasoning"><option>low</option><option>medium</option><option selected>high</option></select></div>

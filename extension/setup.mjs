@@ -1,0 +1,272 @@
+const byId = id => document.getElementById(id);
+const setText = (id, value) => { byId(id).textContent = value; };
+
+export function validPersonas(rows) {
+  return Array.isArray(rows) && rows.length > 0 && rows.some(p => p && p.enabled !== false) &&
+    rows.every(p => p && typeof p.id === "string" && p.id.trim() && typeof p.name === "string" &&
+      p.name.trim() && typeof p.profile === "string") && new Set(rows.map(p => p.id)).size === rows.length;
+}
+
+function checkbox(text, checked, changed, css, hint = "") {
+  const label = document.createElement("label");
+  label.className = css;
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.addEventListener("change", () => changed(input.checked).catch(report));
+  const body = document.createElement("span");
+  body.className = "check-body";
+  const title = document.createElement("span");
+  title.className = "check-title";
+  title.textContent = text;
+  body.append(title);
+  if (hint) {
+    const sub = document.createElement("span");
+    sub.className = "check-hint";
+    sub.textContent = hint;
+    body.append(sub);
+  }
+  label.append(input, body);
+  return label;
+}
+
+function report(error) { setText("setupMsg", error.message); }
+
+function siteHost(value) {
+  const url = new URL(value.includes("://") ? value : "https://" + value);
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
+      /[\s*]/.test(url.hostname) || !url.hostname) throw new Error("请输入有效网站域名。");
+  return url.hostname;
+}
+
+export function setupGuide({
+  settings,
+  defaultSites,
+  getPersonas,
+  setPersonas,
+  getRemoteConfig,
+  saveRemoteConfig,
+  apply,
+  check,
+  navigate,
+}) {
+  let state = {domains:{}, docs:[], library:null, personaFile:"", done:false, revision:""};
+  let inventory = [];
+  let connected = false;
+  let pending = Promise.resolve();
+
+  function selectedDomains() { return inventory.filter(d => Object.hasOwn(state.domains, d.id)); }
+  function adapters() {
+    return selectedDomains().flatMap(d => d.sites.filter(s => state.domains[d.id].sites.includes(s.origin))
+      .map(site => ({...site,domain:d.id})));
+  }
+  async function reconcile() {
+    if (!connected) return;
+    const next = adapters();
+    const stored = await chrome.storage.local.get("siteAdapters");
+    if (JSON.stringify(stored.siteAdapters || []) !== JSON.stringify(next)) {
+      await chrome.storage.local.set({siteAdapters:next});
+    }
+  }
+  function save() {
+    const values = structuredClone({setupState:state, settings, personas:getPersonas()});
+    if (connected) values.siteAdapters = adapters();
+    pending = pending.catch(()=>{}).then(() => chrome.storage.local.set(values));
+    return pending;
+  }
+  async function changed() {
+    state.revision = crypto.randomUUID();
+    await save();
+    await apply(selectedDomains());
+    render();
+  }
+  function syncApiFields() {
+    const cfg = getRemoteConfig?.();
+    if (!cfg) return;
+    byId("setupProviderSelect").value = cfg.provider || "openai";
+    byId("setupApiKeyInput").value = cfg.key || "";
+    byId("setupBaseUrlInput").value = cfg.baseUrl || "";
+    byId("setupModelInput").value = cfg.model || "";
+    byId("setupBaseUrlGroup").classList.toggle("hidden", byId("setupProviderSelect").value === "gemini");
+  }
+  function renderDomains() {
+    const card = byId("setupDomainsCard");
+    const list = byId("setupDomainsList");
+    list.replaceChildren();
+    const visible = connected && inventory.length > 0;
+    card.classList.toggle("hidden", !visible);
+    if (!visible) return;
+    for (const d of inventory) {
+      const chosen = state.domains[d.id];
+      const pathHint = d.dirPath ? `所在文件夹：${d.dirPath}` : "";
+      list.append(checkbox(d.label, Boolean(chosen), async on => {
+        if (on) state.domains[d.id] = {files:[...d.files],sites:d.sites.map(s => s.origin)};
+        else delete state.domains[d.id];
+        await changed();
+      }, "domain-check-item", pathHint));
+      if (!chosen) continue;
+      if (d.files.length) {
+        const groupLabel = document.createElement("div");
+        groupLabel.className = "domain-group-label";
+        groupLabel.textContent = "参考文件（勾选后参与拟稿检索）";
+        list.append(groupLabel);
+        for (const f of d.files) {
+          const role = d.fileRoles?.[f] || (f.endsWith(".pdf") ? "PDF 附件资料" : "参考文档");
+          list.append(checkbox(f, chosen.files.includes(f), async on => {
+            chosen.files = chosen.files.filter(v => v !== f);
+            if (on) chosen.files.push(f);
+            await changed();
+          }, "domain-check-item domain-child", role));
+        }
+      }
+      if (d.sites.length) {
+        const groupLabel = document.createElement("div");
+        groupLabel.className = "domain-group-label";
+        groupLabel.textContent = "精准站点适配（读写会话与精准填框）";
+        list.append(groupLabel);
+        for (const s of d.sites) {
+          list.append(checkbox(s.label, chosen.sites.includes(s.origin), async on => {
+            chosen.sites = chosen.sites.filter(v => v !== s.origin);
+            if (on) chosen.sites.push(s.origin);
+            await changed();
+          }, "domain-check-item domain-child", s.origin));
+        }
+      }
+    }
+  }
+  function render() {
+    renderDomains();
+    const grid = byId("setupSitesGrid");
+    grid.replaceChildren();
+    for (const site of new Set([...defaultSites,...settings.whitelist])) {
+      const on = settings.whitelist.includes(site);
+      grid.append(checkbox(site,on,async enabled => {
+        settings.whitelist = settings.whitelist.filter(s => s !== site);
+        if (enabled) settings.whitelist.push(site);
+        await changed();
+      }, "site-toggle-chip" + (on ? " active" : "")));
+    }
+    setText("importLibStatus", state.library?.name || "未导入");
+    setText("importDocsStatus", state.docs.map(d=>d.name).join("、") || "未导入");
+    setText("importPersonasStatus", state.personaFile || "使用内置 "+getPersonas().length+" 个人设");
+    byId("clearLibBtn").classList.toggle("hidden", !state.library);
+    byId("clearDocsBtn").classList.toggle("hidden", !state.docs.length);
+    const domainCount = Object.keys(state.domains).length;
+    const importedCount = state.docs.length + Number(Boolean(state.library));
+    setText("envPrivacyDesc",
+      `当前边界：本机伴侣 ${connected ? "已连" : "未连"} · 启用领域包 ${domainCount} 个 · 浏览器导入资料 ${importedCount} 份。拟稿内容会经本机 Codex 或所配置的远端 API 处理。`);
+  }
+  function environment(status, hasKey) {
+    connected = Boolean(status);
+    inventory = status?.domains || [];
+    const cli = Boolean(status?.codex);
+    const ready = cli || hasKey;
+
+    const badge = byId("blueprintModeBadge");
+    badge.textContent = cli ? "本机通道就绪" : hasKey ? "已配置远端 API" : "待打通通道";
+    badge.className = "blueprint-badge " + (ready ? "ok" : "warn");
+    byId("bpStepModel").className = "bp-step " + (ready ? "ok" : "warn");
+
+    setText("envBridgeDesc", cli
+      ? `已连接（${settings.localModel} · ${settings.reasoning} · ${settings.tier}）`
+      : connected
+        ? "伴侣已连接，但未检测到 Codex CLI；请改用下方远端 API"
+        : "未连接 127.0.0.1:8791，请在源码目录运行启动命令或改用下方 API");
+    byId("envBridgeDot").className = "env-dot " + (cli ? "ok" : "warn");
+    byId("bridgeCmdBox").classList.toggle("hidden", connected);
+
+    const providerLabel = settings.fallbackProvider === "gemini" ? "Gemini" : "OpenAI 兼容";
+    const remoteDesc = settings.remoteModel ? `${providerLabel} · ${settings.remoteModel}` : providerLabel;
+    setText("envModelDesc", cli
+      ? `当前走本机 Codex，实测生成回复约 7～14 秒。`
+      : hasKey
+        ? `已配置远端 API（${remoteDesc}），首次拟稿时可验证。`
+        : "尚无可用通道：请启动本机伴侣或在下方填入 API Key（本机 Codex 实测生成约 7～14 秒）。");
+    byId("envModelDot").className = "env-dot " + (ready ? "ok" : "warn");
+
+    const apiDetails = byId("setupApiDetails");
+    if (!ready) apiDetails.open = true;
+    setText("setupApiSummary", cli
+      ? "方式 B · 远端 API 兜底（可选，本机离线时自动启用）"
+      : hasKey
+        ? `方式 B · 已配置远端 API（${remoteDesc}）`
+        : "方式 B · 或使用远端 API（无需启动本机伴侣）");
+
+    const finishBtn = byId("finishSetupBtn");
+    finishBtn.disabled = !ready;
+    finishBtn.title = ready ? "进入工作台开始使用" : "请先在第 1 步启动本机伴侣或保存 API Key";
+
+    syncApiFields();
+    render();
+  }
+  function handle(id, fn) {
+    byId(id).onclick = () => Promise.resolve().then(fn).catch(report);
+  }
+  handle("recheckEnvBtn", check);
+  handle("openSetupBtn", async () => { navigate("setup"); await check(); });
+  byId("setupProviderSelect").onchange = () => {
+    byId("setupBaseUrlGroup").classList.toggle("hidden", byId("setupProviderSelect").value === "gemini");
+  };
+  handle("saveSetupApiBtn", async () => {
+    const provider = byId("setupProviderSelect").value;
+    const key = byId("setupApiKeyInput").value.trim();
+    const baseUrl = byId("setupBaseUrlInput").value.trim();
+    const model = byId("setupModelInput").value.trim();
+    if (!key) throw new Error("请填写 API Key。");
+    setText("setupApiMsg", "正在保存…");
+    await saveRemoteConfig({provider, key, baseUrl, model});
+    setText("setupApiMsg", "已保存，可用一条测试消息验证。");
+  });
+  handle("copyBridgeCmdBtn", async () => {
+    const cmd = byId("bridgeCmdInput").value.trim() || 'cd "/path/to/sidecar" && python3 bridge/server.py';
+    await navigator.clipboard.writeText(cmd);
+    setText("setupMsg", "已复制命令，请将路径替换为你的 Sidecar 文件夹后在终端运行。");
+  });
+  for (const id of ["finishSetupBtn","skipSetupBtn"]) handle(id, async () => {
+    state.done = true; await save(); await apply(selectedDomains()); navigate("live");
+  });
+  handle("setupSiteAddBtn", async () => {
+    const input = byId("setupSiteInput");
+    const site = siteHost(input.value.trim());
+    settings.whitelist = [...new Set([...settings.whitelist,site])]; input.value = ""; await changed();
+  });
+  for (const kind of ["Lib","Docs","Personas"]) {
+    const input = byId("import"+kind+"File");
+    handle("import"+kind+"Btn", () => input.click());
+    input.onchange = async () => {
+      try {
+        const files = Array.from(input.files || []);
+        if (!files.length) return;
+        if (files.some(f => f.size > 160000) || files.reduce((n,f)=>n+f.size,0)>200000)
+          throw new Error("本次导入请控制在 200 KB 内，单份不超过 160 KB。");
+        const rows = await Promise.all(files.map(async f=>({name:f.name,text:await f.text()})));
+        if (kind === "Personas") {
+          const list = JSON.parse(rows[0].text);
+          if (!validPersonas(list)) throw new Error("人设 JSON 需要唯一 ID、名称、profile，以及至少一个启用的人设。");
+          setPersonas(list); state.personaFile = rows[0].name;
+        } else {
+          const library = kind === "Lib" ? rows[0] : state.library;
+          const docs = kind === "Docs" ? [...new Map([...state.docs,...rows].map(r=>[r.name,r])).values()] : state.docs;
+          if (new Blob([JSON.stringify({library,docs})]).size > 200000) throw new Error("话术与背景资料合计最多 200 KB。");
+          Object.assign(state,{library,docs});
+        }
+        await changed(); setText("setupMsg","已导入。");
+      } catch (e) { report(e); } finally {input.value = "";}
+    };
+  }
+  handle("clearLibBtn", async()=>{state.library=null;await changed();});
+  handle("clearDocsBtn", async()=>{state.docs=[];await changed();});
+  handle("exportPersonasBtn", () => {
+    const link = document.createElement("a");
+    link.href = chrome.runtime.getURL("config/personas.json"); link.download="personas.json"; link.click();
+  });
+  return {
+    restore(saved) { if (saved) state={...state,...saved}; },
+    selectedDomains, environment,
+    reconcile,
+    get done() {return state.done;},
+    get revision() {return state.revision;},
+    files(id) {return state.domains[id]?.files || [];},
+    knowledge() {return [state.library,...state.docs].filter(Boolean);}
+  };
+}

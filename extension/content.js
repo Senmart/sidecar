@@ -6,6 +6,16 @@
   };
   let savedDelay;
   let isWhitelisted = false;
+  let siteAdapters = [];
+  let desk = null;
+  let deskTimer;
+  function configureSite() {
+    desk = globalThis.sidecarDesk?.match(siteAdapters);
+    isWhitelisted = Boolean(desk) || matchesWhitelist(location.hostname, settings.whitelist);
+    lastReading = null;
+    seenHashes.clear();
+    startObserving();
+  }
   let observer = null;
   let mutationObserver = null;
   let dwellTimers = new Map();
@@ -181,19 +191,35 @@
     }
     dwellTimers.forEach((t) => clearTimeout(t));
     dwellTimers.clear();
+    clearTimeout(deskTimer);
+    deskTimer = null;
     document.querySelectorAll("[data-sidecar-observed]").forEach(el => delete el.dataset.sidecarObserved);
   }
 
   function startObserving() {
     stopObserving();
     if (!isWhitelisted) return;
+    if (desk) {
+      const scan = () => {
+        if (deskTimer) return;
+        deskTimer = setTimeout(() => {
+          deskTimer = null;
+          const next = desk?.read();
+          if (next && (next.hash !== lastReading?.hash || next.translations !== lastReading?.translations)) sendContext(next, "page");
+        }, 180);
+      };
+      mutationObserver = new MutationObserver(scan);
+      mutationObserver.observe(document.body, {childList:true, characterData:true, subtree:true});
+      scan();
+      return;
+    }
     observeElements();
     mutationObserver = new MutationObserver(() => observeElements());
     mutationObserver.observe(document.body, {childList:true, subtree:true});
   }
 
   document.addEventListener("mouseup", () => {
-    if (!isWhitelisted) return;
+    if (!isWhitelisted || desk) return;
     const sel = window.getSelection();
     const selectedText = cleanText(sel ? sel.toString() : "", 650);
     if (selectedText.length < 6) return;
@@ -223,6 +249,7 @@
   });
 
   function scanCurrentView() {
+    if (desk) return desk.read();
     const site = detectSite();
     const sel = cleanText(window.getSelection()?.toString() || "", 650);
     if (sel.length >= 6) {
@@ -308,7 +335,9 @@
 
   function fillReplyBox(text, context) {
     if (context?.hash && lastReading?.hash !== context.hash) return {ok:false, reason:"页面内容已变化，请重新读取。"};
-    const input = findReplyInput();
+    const target = desk ? desk.replyInput(context) : {input:findReplyInput()};
+    if (target.reason) return {ok:false, reason:target.reason};
+    const input = target.input;
     if (!input) {
       return { ok: false, reason: "未找到可见的评论或私信输入框，请先点开页面回复框再试。" };
     }
@@ -336,7 +365,8 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === "GET_PAGE_STATUS") {
-      sendResponse({ hostname: location.hostname, url: location.href, isWhitelisted, site: detectSite() });
+      sendResponse({ hostname: location.hostname, url: location.href, isWhitelisted, site: desk?.label || detectSite(),
+        desk:Boolean(desk), domain:desk?.domain, adapter:desk?.thread().startsWith("/email/") ? "desk-email" : desk ? "desk-tg" : "web", thread:desk?.thread() });
       return true;
     }
     if (msg.type === "SCAN_CURRENT_VIEW") {
@@ -354,19 +384,19 @@
   });
 
   async function init() {
-    const stored = await chrome.storage.local.get(["settings","dwellMs"]);
+    const stored = await chrome.storage.local.get(["settings","dwellMs","siteAdapters"]);
     savedDelay = stored.dwellMs;
     if (stored.settings) settings = { ...settings, ...stored.settings };
-    isWhitelisted = matchesWhitelist(location.hostname, settings.whitelist);
-    startObserving();
+    siteAdapters = stored.siteAdapters || [];
+    configureSite();
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && (changes.settings?.newValue || changes.dwellMs)) {
+    if (area === "local" && (changes.settings?.newValue || changes.dwellMs || changes.siteAdapters)) {
       if (changes.dwellMs) savedDelay = changes.dwellMs.newValue;
       settings = { ...settings, ...changes.settings?.newValue };
-      isWhitelisted = matchesWhitelist(location.hostname, settings.whitelist);
-      startObserving();
+      if (changes.siteAdapters) siteAdapters = changes.siteAdapters.newValue || [];
+      configureSite();
     }
   });
 

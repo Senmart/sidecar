@@ -56,6 +56,66 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(server.DEFAULT_REASONING, "high")
         self.assertEqual(server.DEFAULT_TIER, "ultrafast")
 
+    def test_domain_discovery_reply_library_and_isolated_guidance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            domains_dir = Path(tmp) / "domains"
+            demo = domains_dir / "acme"
+            demo.mkdir(parents=True)
+            (demo / "library.md").write_text(
+                '<a id="r00"></a>\nR00｜通用基线。保持简短直接。\n\n'
+                '<a id="r01"></a>\nR01｜API 报价说明。支持按量付费与免费试用。\n\n'
+                '## 项目历史审批反馈\n<a id="r99"></a>\nR99｜不应外溢。\n',
+                encoding="utf-8",
+            )
+            (demo / "RULES.md").write_text("简短报价优先。", encoding="utf-8")
+            (demo / "domain.json").write_text(json.dumps({
+                "id": "acme",
+                "label": "Acme 销售",
+                "replyLibrary": "library.md",
+                "rulesFile": "RULES.md",
+                "links": {"website": "https://example.com"},
+                "scenes": [{"id": "acme_sales", "label": "Acme 销售", "channel": "im", "adapter": "any"}],
+                "quickRevisions": [["附官网", "补充官网链接"]],
+            }, ensure_ascii=False), encoding="utf-8")
+
+            listed = store.list_domain_extensions(domains_dir=domains_dir)
+            self.assertEqual(len(listed), 1)
+            self.assertEqual(listed[0]["id"], "acme")
+            self.assertEqual(listed[0]["dirPath"], str(demo.resolve()))
+            self.assertEqual(listed[0]["fileRoles"]["library.md"], "标准话术库 · 按提问关键词检索")
+            self.assertEqual(listed[0]["fileRoles"]["RULES.md"], "业务规则与回复口径")
+            self.assertEqual(listed[0]["scenes"][0]["domain"], "acme")
+
+            ctx = store.retrieve_domain_context("acme", "请问 API 报价是多少", domains_dir=domains_dir)
+            self.assertEqual(ctx["domain"], "acme")
+            self.assertEqual(len(ctx["entries"]), 2)
+            self.assertTrue(ctx["entries"][0].startswith("R00｜"))
+            self.assertIn("API 报价说明", ctx["entries"][1])
+            self.assertNotIn("不应外溢", "\n".join(ctx["entries"]))
+            self.assertEqual(ctx["links"]["website"], "https://example.com")
+            self.assertIn("简短报价优先", ctx["rules"])
+
+            chosen = store.retrieve_domain_context("acme", "报价", domains_dir, selected=["library.md"])
+            self.assertIn("entries", chosen)
+            self.assertNotIn("rules", chosen)
+            none = store.retrieve_domain_context("acme", "报价", domains_dir, selected=[])
+            self.assertNotIn("entries", none)
+            self.assertNotIn("rules", none)
+
+            data_dir = Path(tmp) / "data"
+            event = {
+                "id": str(uuid4()),
+                "at": "2026-12-07T12:00:00+00:00",
+                "kind": "copied",
+                "domain": "acme",
+                "scene": "acme_sales",
+                "persona": "rational",
+                "draft": {"finalZh": "ok", "targetText": "ok", "styleLesson": "报价先给公开价"},
+            }
+            self.assertTrue(store.record_journal_event(event, base_dir=data_dir))
+            self.assertIn("报价先给公开价", store.read_guidance("acme_sales", "rational", base_dir=data_dir, domain="acme"))
+            self.assertEqual(store.read_guidance("acme_sales", "rational", base_dir=data_dir, domain="general"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

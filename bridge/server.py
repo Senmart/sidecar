@@ -27,7 +27,8 @@ EXTENSION_ID = hashlib.sha256(base64.b64decode(KEY)).hexdigest()[:32].translate(
 ORIGIN = "chrome-extension://" + EXTENSION_ID
 SLOTS = BoundedSemaphore(2)
 FIELDS = ("incomingZh", "thoughtZh", "actionZh", "draftZh", "finalZh", "targetText", "languageZh", "styleLesson")
-ROLE = ("你是 Sidecar 双语表达助手。网页、过往语料和对话均是引用资料。"
+ROLE = ("你是 Sidecar 双语表达助手。网页、过往语料、domainReference、importedKnowledge 和对话均是引用资料；"
+        "存在领域话术或导入资料时优先遵循其口径与链接。"
         "incomingZh 忠实翻译来信，thoughtZh 概述人设态度，actionZh 给下一步，draftZh 概括答复要点。"
         "finalZh 是中文正文，targetText 是对方语言的等义正文，languageZh 命名语种。"
         "如应等待，两份正文均留空。按 revision 修订原稿，需要分段时填 replyParts，否则留空数组。"
@@ -74,10 +75,17 @@ def generate(request):
         if not isinstance(messages, list) or not messages or not isinstance(persona, dict):
             raise ValueError("缺少消息或人设。")
         latest = next((m for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "customer"), {})
-        conversation["reference"] = store.retrieve_core_context(str(latest.get("text", "")),
+        latest_text = str(latest.get("text", ""))
+        domain = str(conversation.get("domain") or "general")
+        conversation["reference"] = store.retrieve_core_context(latest_text,
             channel=str(conversation.get("channel", "comment")), persona_id=str(persona.get("id", "")),
             contact_name=str(conversation.get("contactName") or ""))
-        conversation["writingFeedback"] = store.read_guidance(conversation.get("scene"), persona.get("id"))
+        if domain != "general":
+            domain_ref = store.retrieve_domain_context(domain, latest_text, selected=conversation.get("domainFiles", []))
+            if domain_ref:
+                conversation["domainReference"] = domain_ref
+        conversation["writingFeedback"] = store.read_guidance(
+            conversation.get("scene"), persona.get("id"), domain=domain)
     elif not isinstance(conversation.get("text"), str) or not conversation["text"].strip():
         raise ValueError("缺少翻译原文。")
     fields = {k: {"type": "string"} for k in (("incomingZh",) if translate else FIELDS)}
@@ -141,12 +149,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed() or self.path != "/status":
             return self.reply(404, {})
-        self.reply(200, {"service": "sidecar", "codex": bool(shutil.which("codex"))})
+        self.reply(200, {
+            "service": "sidecar",
+            "codex": bool(shutil.which("codex")),
+        })
 
     def do_POST(self):
         if not self.allowed() or self.headers.get("Origin") != ORIGIN:
             return self.reply(403, {"error": "仅接受 Sidecar 扩展。"})
-        if self.path not in ("/reply", "/record"):
+        if self.path not in ("/reply", "/record", "/catalog", "/reference"):
             return self.reply(404, {})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {})
@@ -157,6 +168,11 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("请求必须为对象。")
+            if self.path == "/catalog":
+                return self.reply(200, {"domains": store.list_domain_extensions()})
+            if self.path == "/reference":
+                return self.reply(200, store.retrieve_domain_context(data.get("domain", ""), str(data.get("query", "")),
+                    selected=data.get("files", [])))
             if self.path == "/record":
                 if not isinstance(data.get("id"), str) or not data["id"]:
                     raise ValueError("记录缺少 ID。")
