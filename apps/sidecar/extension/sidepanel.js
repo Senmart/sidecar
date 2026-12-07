@@ -11,6 +11,7 @@ const defaults = {
   whitelist:["xiaohongshu.com","bilibili.com","x.com","twitter.com"]
 };
 let settings, personas, catalog, calibrationLog;
+let dwellMs;
 let tabId, pageUrl, hostname, activeAdapter = "web", context, reading;
 const cards = new Map();
 const queue = [];
@@ -210,7 +211,7 @@ function scheduleAI() {
       }
       continue;
     }
-    card.autoAt ??= now + settings.dwellMs;
+    card.autoAt ??= now + dwellMs;
     const remaining = card.autoAt - now;
     if (remaining <= 0) {
       card.autoAt = null;
@@ -549,7 +550,7 @@ function syncSettings() {
   $("baseUrlInput").value = settings.baseUrl;
   $("localUrlInput").value = settings.localBridgeUrl;
   $("modelInput").value = settings.model;
-  $("dwellSecInput").value = settings.dwellMs / 1000;
+  $("dwellSecInput").value = dwellMs / 1000;
   $("whitelistInput").value = settings.whitelist.join("\n");
   $("personasJsonInput").value = JSON.stringify(personas,null,2);
   providerFields();
@@ -593,6 +594,31 @@ $("translateBtn").onclick = async () => {
     if (reading === item) { banner(err.message,true); if(err.needsLogin) $("cockpitLogin").classList.remove("hidden"); }
   } finally { item.translating = false; if (reading === item) showReading(item); }
 };
+function applyDelay(value) {
+  const difference = value - dwellMs;
+  dwellMs = value;
+  if (difference && ready) {
+    for (const card of cards.values()) {
+      if (card.autoAt != null) card.autoAt += difference;
+    }
+    scheduleAI();
+  }
+}
+
+async function saveDelay(e) {
+  const field = e.target;
+  if (!ready || !field.validity.valid) return;
+  const value = field.valueAsNumber * 1000;
+  try {
+    await chrome.storage.local.set({dwellMs:value});
+    if (field.valueAsNumber * 1000 === value) {
+      applyDelay(value);
+      $("configMsg").textContent = "等待时间已保存。";
+    }
+  } catch (err) { $("configMsg").textContent = err.message; }
+}
+$("dwellSecInput").oninput = saveDelay;
+$("dwellSecInput").onchange = saveDelay;
 $("providerSelect").onchange = providerFields;
 $("saveConfigBtn").onclick = async () => {
   try {
@@ -605,8 +631,7 @@ $("saveConfigBtn").onclick = async () => {
     personas = parsed;
     Object.assign(settings,{provider:$("providerSelect").value,apiKey:$("apiKeyInput").value.trim(),
       baseUrl:$("baseUrlInput").value.trim(),localBridgeUrl:$("localUrlInput").value.trim(),model:$("modelInput").value.trim(),
-      whitelist:$("whitelistInput").value.split("\n").map(x=>x.trim()).filter(Boolean),
-      dwellMs:delay.valueAsNumber * 1000});
+      whitelist:$("whitelistInput").value.split("\n").map(x=>x.trim()).filter(Boolean)});
     await chrome.storage.local.set({settings,personas}); syncSettings(); reset(); await refresh();
     $("configMsg").textContent = "设置已保存。";
   } catch(err) { $("configMsg").textContent = err.message; }
@@ -635,15 +660,11 @@ chrome.runtime.onMessage.addListener((msg,sender) => {
       activeAdapter) accept(msg.payload);
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  const delay = changes.settings?.newValue?.dwellMs;
-  if (!ready || area !== "local" || !Number.isFinite(delay) || delay === settings.dwellMs) return;
-  const difference = delay - settings.dwellMs;
-  settings.dwellMs = delay;
-  $("dwellSecInput").value = delay / 1000;
-  for (const card of cards.values()) {
-    if (card.autoAt != null) card.autoAt += difference;
-  }
-  scheduleAI();
+  const delay = changes.dwellMs?.newValue;
+  if (!ready || area !== "local" || !Number.isFinite(delay)) return;
+  applyDelay(delay);
+  const field = $("dwellSecInput");
+  if (document.activeElement !== field) field.value = delay / 1000;
 });
 chrome.tabs.onActivated.addListener(refresh);
 chrome.tabs.onUpdated.addListener((id,info) => { if (id === tabId && (info.url || info.status === "complete")) refresh(); });
@@ -654,8 +675,10 @@ async function init() {
   window.addEventListener("online",()=>flushEvents(cockpit).catch(()=>{}));
   setInterval(()=>flushEvents(cockpit).catch(()=>{}),60000);
   await pruneResults(chrome.storage.local).catch(()=>{});
-  const stored = await chrome.storage.local.get(["settings","personas","calibrationLog"]);
+  const stored = await chrome.storage.local.get(["settings","personas","calibrationLog","dwellMs"]);
   settings = {...defaults,...stored.settings};
+  dwellMs = stored.dwellMs ?? settings.dwellMs;
+
   const load = file => fetch(chrome.runtime.getURL("config/" + file + ".json")).then(r=>r.json());
   personas = stored.personas || await load("personas");
   if (!settings.slots?.length) {

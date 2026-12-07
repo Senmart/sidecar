@@ -5,6 +5,7 @@
     whitelist: DEFAULT_WHITELIST,
     dwellMs: 3000
   };
+  let savedDelay;
   let isWhitelisted = false;
   let observer = null;
   let mutationObserver = null;
@@ -147,7 +148,7 @@
                     lastTriggeredEl = el;
                     sendContext(payload, "auto");
                   }
-                }, settings.dwellMs ?? 3000);
+                }, savedDelay ?? settings.dwellMs ?? 3000);
                 dwellTimers.set(el, timer);
               }
             } else {
@@ -381,15 +382,17 @@
   });
 
   async function init() {
-    const stored = await chrome.storage.local.get(["settings"]);
+    const stored = await chrome.storage.local.get(["settings","dwellMs"]);
+    savedDelay = stored.dwellMs;
     if (stored.settings) settings = { ...settings, ...stored.settings };
     isWhitelisted = Boolean(desk) || matchesWhitelist(location.hostname, settings.whitelist);
     startObserving();
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.settings?.newValue) {
-      settings = { ...settings, ...changes.settings.newValue };
+    if (area === "local" && (changes.settings?.newValue || changes.dwellMs)) {
+      if (changes.dwellMs) savedDelay = changes.dwellMs.newValue;
+      settings = { ...settings, ...changes.settings?.newValue };
       isWhitelisted = Boolean(desk) || matchesWhitelist(location.hostname, settings.whitelist);
       startObserving();
     }
