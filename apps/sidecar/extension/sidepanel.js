@@ -1,4 +1,4 @@
-import {availableScenes, continuedReply, joinHistory, pageHistory, replyParts} from "./conversation.mjs";
+import {availableScenes, continuedReply, emailHistory, joinHistory, pageHistory, replyParts} from "./conversation.mjs";
 
 import {pruneResults, readResult, resultKey, writeResult} from "./result-cache.mjs";
 
@@ -45,7 +45,7 @@ function option(select, values, selected) {
 function bindScene() {
   const list = availableScenes(catalog,activeAdapter);
   const preference = settings.activeScenes[activeAdapter];
-  const scene = list.find(s=>s.id === preference) || list.find(s=>s.adapter === activeAdapter) || list[0];
+  const scene = list.find(s=>s.id === preference) || list.find(s=>s.adapter !== "any") || list[0];
   option($("sceneSelect"),list.map(s=>[s.id,s.label]),scene.id);
 }
 function currentScene() {
@@ -289,8 +289,11 @@ async function accept(ctx, force = false) {
       if (reading !== item) return;
       if (data.complete !== true) throw new Error("未确认历史已读完，请刷新后重试。");
       item.registration = data.registration || {};
-      item.messages = joinHistory(page,data.messages); item.contactName = data.contactName || "";
-      item.source = data.messages.length ? (page.length ? "网页 · Desk API" : "Desk API") : "网页 · API 暂无消息";
+      item.messages = ctx.adapter === "desk-email"
+        ? emailHistory(ctx.emailRows || [], data.messages) : joinHistory(page,data.messages);
+      item.contactName = data.contactName || "";
+      const hasPageRows = page.length || ctx.emailRows?.length;
+      item.source = data.messages.length ? (hasPageRows ? "网页 · Desk API" : "Desk API") : "网页 · API 暂无消息";
     } catch(err) {
       if (reading !== item) return;
       item.source = "完整会话读取失败";
@@ -707,7 +710,7 @@ async function init() {
   if (!settings.activeScenes) {
     const first = settings.slots[0];
     settings.activeScenes = {};
-    for (const adapter of ["web","desk-tg"]) {
+    for (const adapter of ["web","desk-tg","desk-email"]) {
       const previous = first.scenes?.[adapter] || settings.sceneChoices?.[adapter + "/" + first.personaId];
       if (previous) settings.activeScenes[adapter] = previous;
     }

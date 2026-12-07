@@ -13,9 +13,17 @@ globalThis.sidecarDesk = (() => {
     const path = thread();
     if (!path) return null;
     if (path.startsWith("/email/")) {
-      const rows = [...document.querySelectorAll("[data-mail-id]")];
+      const emailRows = [...document.querySelectorAll("[data-mail-id]")].map(row => {
+        const original = [...row.querySelectorAll(".whitespace-pre-wrap.break-words:not(.border-l-2)")];
+        const translated = original.map(el => {
+          const next = el.nextElementSibling;
+          return next?.matches(".whitespace-pre-wrap.break-words.border-l-2") ? next.textContent.trim() : "";
+        });
+        return {id:row.dataset.mailId, text:original.map(el => el.textContent.trim()).join("\n\n"),
+          zh:translated.length && translated.every(Boolean) ? translated.join("\n\n") : ""};
+      });
       return {site:"Example Desk", adapter:"desk-email", threadKey:decodeURIComponent(path.split("/")[2]),
-        author:"邮件", text:"", messages:[], hash:JSON.stringify([path,rows.map(el=>[el.dataset.mailId,el.innerText])])};
+        author:"邮件", text:"", messages:[], emailRows, hash:JSON.stringify([path,emailRows])};
     }
     const rows = document.querySelectorAll("[data-message-id].justify-start, [data-message-id].justify-end");
     const messages = [];

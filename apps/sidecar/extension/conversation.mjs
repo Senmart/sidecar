@@ -18,13 +18,25 @@ export function joinHistory(pageRows, apiRows) {
   return [...messages.values()].sort((a,b)=>Number(a.id)-Number(b.id));
 }
 
+// Email roles and full bodies come from the scoped API. The bilingual page splits
+// paragraphs into columns and may omit older mail or be repainting another thread.
+export function emailHistory(pageRows, apiRows) {
+  const byId = new Map(pageRows.map(row => [row.id, row]));
+  const normalize = text => text.trim().replace(/\s+/g, " ");
+  return apiRows.map(message => {
+    const row = byId.get(message.id);
+    if (message.zh || !row?.zh || !row.text || normalize(row.text) !== normalize(message.text)) return message;
+    return {...message, zh: row.zh};
+  });
+}
+
 export function pageHistory(ctx) {
   if (ctx.messages) return ctx.messages;
   return [ctx.parentText, ctx.text].filter(Boolean).map(text => ({role:"customer", text}));
 }
 
 export function availableScenes(catalog, adapter) {
-  return catalog.filter(s => s.adapter === "any" || s.adapter === adapter);
+  return catalog.filter(s => s.adapter === "any" || s.adapter === adapter || s.adapters?.includes(adapter));
 }
 
 /** Segmentation is supplied by the persona. Old single-message drafts are one part. */
