@@ -14,6 +14,8 @@ let settings, personas, catalog, calibrationLog;
 let dwellMs;
 let tabId, pageUrl, hostname, activeAdapter = "web", context, reading;
 const cards = new Map();
+// Queued and running work belongs to its source conversation across page changes.
+const activeJobs = new Map();
 const queue = [];
 let running = 0;
 // context tracks the observed page. reading owns the cards the operator is reviewing.
@@ -67,7 +69,6 @@ function reset() {
   loadingContext = false;
   setMessageExpanded(false);
   cards.clear();
-  queue.length = 0;
   $("contextCard").classList.add("hidden");
   $("cockpitLogin").classList.add("hidden");
   $("scanNowBtn").disabled = true;
@@ -139,7 +140,7 @@ function cardKey(slot, item, scene, persona, messages) {
     ? scene.id + "/" + new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Shanghai"}).format(new Date())
     : scene.id;
   return item?.ready && messages.some(m=>m.role === "customer")
-      ? JSON.stringify([slot.id,item.context.threadKey || pageUrl,sceneKey,persona.id,persona.profile,persona.replyInstructions || "",
+      ? JSON.stringify([slot.id,item.context.threadKey || item.url,sceneKey,persona.id,persona.profile,persona.replyInstructions || "",
         item.contactName || "",...(scene.sources?.includes("desk-read-api") && item.registration?.state ? [item.registration] : []),...((settings.provider === "codex" || scene.library)
           ? ["codex","gpt-6.2-sol","high","ultrafast","draft-role-v1"]
           : [settings.provider,settings.model,settings.baseUrl,settings.localBridgeUrl]),messageKey(messages)]) : "";
@@ -160,6 +161,17 @@ function syncCards(manualAnalyze = false) {
     const key = cardKey(slot,item,scene,persona,messages);
     const old = cards.get(slot.id);
     if (old && old.scene.id === scene.id && old.persona.id === persona.id && old.reading === item && old.key === key) continue;
+    const active = activeJobs.get(key);
+    if (active) {
+      active.key = key;
+      active.reading = item;
+      active.context = item.context;
+      if (active.deliveryReading) active.deliveryReading = item;
+      cards.set(slot.id,active);
+      if (old) old.el.replaceWith(active.el);
+      else $("reactionsContainer").append(active.el);
+      continue;
+    }
     const card = {slot,reading:item,context:item?.context,persona,scene,messages,key,attempted:false,
       contactName:sources ? item?.contactName : "", result:null, loadingCache:!!key};
     card.el = node("section","","persona-card");
@@ -255,18 +267,24 @@ function enqueue(card, previous, revision, automatic = false, change = null) {
   card.autoAt = null;
   card.busy = true;
   card.status.textContent = revision ? "等待修订…" : "等待分析…";
-  queue.push({card,previous,revision,automatic,change});
+  const key = card.deliveryKey || card.key;
+  activeJobs.set(key,card);
+  queue.push({key,card,previous,revision,automatic,change,providerSettings:{...settings}});
   updateControls(); drain();
 }
 function drain() {
   while (running < 2 && queue.length) {
     const job = queue.shift();
-    if (!isCurrent(job.card)) continue;
-    if (job.automatic && (!settings.autoAnalyze || loadingContext || pendingReading)) {
+    if (job.automatic && !settings.autoAnalyze) {
+      activeJobs.delete(job.key);
       job.card.busy = false; job.card.status.textContent = "待分析"; continue;
     }
     running++;
-    analyze(job.card,job.previous,job.revision,job.change).finally(()=>{running--; drain(); updateControls();});
+    analyze(job).finally(()=>{
+      activeJobs.delete(job.key);
+      job.card.busy = false;
+      running--; drain(); updateControls();
+    });
   }
 }
 function displayReading(item, manualAnalyze = false) {
@@ -299,6 +317,7 @@ function stageReading(item) {
     card.status.textContent = result.sentParts < replyParts(result).length ? "可继续使用下一条" : "本组话术已发出";
     render(card,result);
     const identity = cardKey(card.slot,item,card.scene,card.persona,item.messages);
+    card.deliveryKey = identity;
     resultKey(identity).then(key=>{
       if (isCurrent(card) && card.result === result) card.cacheKey = key;
       return writeResult(chrome.storage.local,key,result);
@@ -428,7 +447,7 @@ async function refresh() {
     if (seq === tabSequence) banner("请刷新网页以连接 Sidecar。", true);
   }
 }
-async function analyze(item, previous, revision, change) {
+async function analyze({key, card:item, previous, revision, change, providerSettings}) {
   item.attempted = true;
   const started = performance.now();
   const label = revision ? "正在修订… " : "正在分析… ";
@@ -442,11 +461,13 @@ async function analyze(item, previous, revision, change) {
     return elapsed;
   });
   const timer = setInterval(() => {
-    if (!counters.some(el => el.isConnected)) { clearInterval(timer); return; }
+    if (!counters.some(el => el.isConnected)) return;
     const seconds = String(Math.floor((performance.now() - started) / 1000));
     for (const elapsed of counters) elapsed.textContent = seconds;
   },1000);
   try {
+    item.cacheKey = await resultKey(key);
+    if (change) await queueEvent({...change,contextId:item.cacheKey});
     await flushEvents(cockpit);
     const delivered = revision && item.result ? replyParts(item.result).slice(0,item.result.sentParts || 0) : [];
     const pending = revision && item.result ? replyParts(item.result).slice(delivered.length) : [];
@@ -456,7 +477,7 @@ async function analyze(item, previous, revision, change) {
       previousLanguage:revision ? item.result?.languageZh || "" : "", contactName:item.contactName || "",
       incomingZh:history.findLast(row=>row.role === "customer")?.zh || ""};
     let result;
-    if (settings.provider === "codex" || item.scene.library) {
+    if (providerSettings.provider === "codex" || item.scene.library) {
       result = await cockpit("reply",payload);
     } else {
       const guidance = await cockpit("guidance",{scene:item.scene.id,persona:item.persona.id,thread:payload.thread});
@@ -470,7 +491,7 @@ async function analyze(item, previous, revision, change) {
         payload.registrationRule = "按已核验的账号状态拟稿。";
       }
       const res = await chrome.runtime.sendMessage({type:"ANALYZE_CONTEXT",payload:{
-        context:{...item.context,messages:payload.messages}, personas:[item.persona], settings, conversation:payload}});
+        context:{...item.context,messages:payload.messages}, personas:[item.persona], settings:providerSettings, conversation:payload}});
       if (!res?.ok) throw new Error(res?.error || "生成失败。");
       result = res.data;
     }
@@ -500,18 +521,17 @@ async function analyze(item, previous, revision, change) {
       await queueEvent(eventFor(item,"revision_completed",result));
       try { await flushEvents(cockpit); } catch { historyPending = true; }
     }
-    if (!isCurrent(item)) return;
     item.result = result;
     item.restored = false;
     if (!item.reading.translation && item.messages.findLast(m=>m.role === "customer")?.text === item.reading.messages.findLast(m=>m.role === "customer")?.text) {
       item.reading.translation = result.incomingZh;
-      showReading(item.reading);
+      if (isCurrent(item)) showReading(item.reading);
     }
     item.status.textContent = historyPending ? "话术已更新，修订记录待同步。" : revision ? "话术已更新" : "";
     render(item,result);
     try { await writeResult(chrome.storage.local,item.cacheKey,result); }
     catch { if (isCurrent(item)) item.status.textContent = "本次结果已显示，24 小时缓存写入失败。"; }
-    $("cockpitLogin").classList.add("hidden");
+    if (isCurrent(item)) $("cockpitLogin").classList.add("hidden");
   } catch (err) {
     if (change) {
       const failed = {...change,id:crypto.randomUUID(),kind:"revision_failed",requestId:change.id,
@@ -527,7 +547,6 @@ async function analyze(item, previous, revision, change) {
   } finally {
     clearInterval(timer);
     if (item.submitRevision) item.submitRevision.disabled = false;
-    item.busy = false;
   }
 }
 async function deliver(item,result,copy,index = 0) {
@@ -600,21 +619,14 @@ function render(item,r) {
   item.revisionNotice = notice;
   item.submitRevision = submit;
   form.append(input,submit,notice);
-  form.onsubmit = async e => {
+  form.onsubmit = e => {
     e.preventDefault();
     const revision = input.value.trim();
     if (!revision || item.busy || submit.disabled) return;
     submit.disabled = true;
     const change = eventFor(item,"revision_requested",r,{instruction:revision});
-    try {
-      await queueEvent(change);
-      if (!isCurrent(item)) { flushEvents(cockpit).catch(()=>{}); return; }
-      notice.textContent = "等待修订…";
-      enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
-    } catch {
-      submit.disabled = false;
-      notice.textContent = "修改要求暂存失败，请重试。";
-    }
+    notice.textContent = "等待修订…";
+    enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
   };
   const buttons = node("div","","calib-row");
   if (!parts.length || sent < parts.length) buttons.append(action(sent ? "调整剩余话术" : "调整",()=>{form.classList.toggle("hidden");input.focus();}));
