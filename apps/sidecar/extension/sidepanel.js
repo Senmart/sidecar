@@ -115,7 +115,11 @@ function showReading(item) {
   $("readBtn").disabled = false;
 }
 function updateControls() {
-  $("scanNowBtn").disabled = ![...cards.values()].some(c=>c.key && !c.loadingCache && !c.busy);
+  const button = $("scanNowBtn");
+  const available = [...cards.values()].filter(c=>c.key && !c.loadingCache && !c.busy);
+  button.disabled = !available.length;
+  button.textContent = available.some(c=>c.restored) && available.every(c=>c.result)
+    ? "重新分析" : "分析当前对话";
 }
 function syncCards() {
   const slots = settings.slots;
@@ -185,6 +189,7 @@ async function restoreResult(card) {
     }
     if (!isCurrent(card) || !result) return;
     card.result = result;
+    card.restored = true;
     card.status.textContent = result.sentParts > 0 ? (result.sentParts < replyParts(result).length ? "可继续使用下一条" : "本组话术已发出") : "已恢复上次结果";
     render(card,result);
     const item = card.reading;
@@ -419,6 +424,7 @@ async function analyze(item, previous, revision, change) {
     }
     if (!isCurrent(item)) return;
     item.result = result;
+    item.restored = false;
     if (!item.reading.translation && item.messages.findLast(m=>m.role === "customer")?.text === item.reading.messages.findLast(m=>m.role === "customer")?.text) {
       item.reading.translation = result.incomingZh;
       showReading(item.reading);
