@@ -10,6 +10,12 @@ const defaults = {
   localBridgeUrl:"http://127.0.0.1:8787/analyze", autoAnalyze:false, dwellMs:3000,
   whitelist:["xiaohongshu.com","bilibili.com","x.com","twitter.com"]
 };
+const QUICK_REVISIONS = [
+  ["更短", "精简字数，保留核心信息，直接自然"],
+  ["去追问", "去掉结尾追问，说完重点直接收尾"],
+  ["加致歉", "开头简短致歉回复稍慢，再直接回答正题"],
+  ["柔和点", "语气更温和自然一点，保留原意"]
+];
 let settings, personas, catalog, calibrationLog;
 let dwellMs;
 let tabId, pageUrl, hostname, activeAdapter = "web", context, reading;
@@ -20,7 +26,7 @@ const queue = [];
 let running = 0;
 // context tracks the observed page. reading owns the cards the operator is reviewing.
 let pendingReading = null, loadingContext = false;
-let tabSequence = 0, autoTimer, ready = false;
+let tabSequence = 0, autoTimer, ready = false, settingsOpen = false;
 
 function messageKey(rows) {
   return JSON.stringify(rows.map(({zh, ...message}) => message));
@@ -29,7 +35,7 @@ function messageKey(rows) {
 function banner(text, error = false) {
   $("replyHint").textContent = $("replyHint").title = "";
   $("statusBanner").textContent = text;
-  $("statusBanner").className = text ? "banner" + (error ? " error" : "") : "hidden";
+  $("statusBanner").className = text ? "banner" + (error ? " error" : "") : "banner hidden";
 }
 function showReplyHint(text) {
   banner("");
@@ -41,8 +47,8 @@ function node(tag, text, className) {
   if (className) el.className = className;
   return el;
 }
-function action(text, fn, primary = false) {
-  const el = node("button", text, primary ? "btn-primary-xs" : "");
+function action(text, fn, className = "") {
+  const el = node("button", text, className);
   el.type = "button";
   el.onclick = fn;
   return el;
@@ -63,6 +69,42 @@ function currentScene() {
 function isCurrent(card) {
   return cards.get(card.slot.id) === card && reading === card.reading;
 }
+function updateBgJobs() {
+  let background = 0;
+  for (const card of activeJobs.values()) {
+    if (!isCurrent(card)) background++;
+  }
+  const pill = $("bgJobsPill");
+  pill.textContent = background ? `后台 ${background}` : "";
+  pill.classList.toggle("hidden", !background);
+}
+function setSettingsOpen(open) {
+  settingsOpen = open;
+  $("tab-live").classList.toggle("active", !open);
+  $("tab-config").classList.toggle("active", open);
+  const btn = $("settingsToggleBtn");
+  btn.setAttribute("aria-pressed", String(open));
+  btn.setAttribute("aria-label", open ? "返回当前对话" : "打开设置");
+  btn.title = open ? "返回当前对话" : "设置";
+  btn.querySelector(".icon-gear").classList.toggle("hidden", open);
+  btn.querySelector(".icon-back").classList.toggle("hidden", !open);
+}
+function setCockpitStatus(text) {
+  const el = $("cockpitStatusText");
+  if (el) el.textContent = text;
+}
+function flashButton(btn, label) {
+  if (!btn || !btn.isConnected) return;
+  const original = btn.dataset.origLabel || btn.textContent;
+  btn.dataset.origLabel = original;
+  btn.textContent = label;
+  btn.classList.add("btn-done");
+  clearTimeout(btn._flashTimer);
+  btn._flashTimer = setTimeout(() => {
+    btn.textContent = original;
+    btn.classList.remove("btn-done");
+  }, 1600);
+}
 function reset() {
   clearTimeout(autoTimer);
   context = reading = pendingReading = null;
@@ -74,6 +116,7 @@ function reset() {
   $("scanNowBtn").disabled = true;
   $("readBtn").disabled = true;
   $("reactionsContainer").replaceChildren();
+  updateBgJobs();
   if (ready) syncCards();
 }
 async function cockpit(endpoint, payload) {
@@ -83,10 +126,17 @@ async function cockpit(endpoint, payload) {
       method:"POST", credentials:"include", redirect:"error", headers:{"Content-Type":"application/json"},
       body:JSON.stringify(payload), signal:AbortSignal.timeout(120000)
     });
-  } catch { throw new Error("无法连接本机驾驶舱或请求超时。"); }
-  if (res.status === 401) throw Object.assign(new Error("请登录本机驾驶舱后重试。"), {needsLogin:true});
+  } catch {
+    setCockpitStatus("未连接到本机驾驶舱 (localhost:8790)");
+    throw new Error("无法连接本机驾驶舱或请求超时。");
+  }
+  if (res.status === 401) {
+    setCockpitStatus("本机驾驶舱会话未登录");
+    throw Object.assign(new Error("请登录本机驾驶舱后重试。"), {needsLogin:true});
+  }
   const result = await res.json();
   if (!res.ok) throw new Error(result.error || "驾驶舱请求失败。");
+  setCockpitStatus("已连接本机驾驶舱 · Codex CLI 就绪");
   return result;
 }
 function setMessageExpanded(expanded) {
@@ -184,25 +234,28 @@ function syncCards(manualAnalyze = false) {
       slot.personaId = who.value;
       chrome.storage.local.set({settings}); syncCards(); scheduleAI();
     };
-    head.append(who);
+    const right = node("div","","persona-head-right");
+    card.status = node("span",key ? "待分析" : "等待消息","role-status");
+    card.status.setAttribute("role","status");
+    right.append(card.status);
     if (slot !== slots[0]) {
-      const remove = action("移除",()=>{
+      const remove = action("×",()=>{
         settings.slots = settings.slots.filter(s=>s.id !== slot.id);
         chrome.storage.local.set({settings}); syncCards();
-      });
+      },"remove-btn");
       remove.setAttribute("aria-label","移除这张人设卡");
-      head.append(remove);
+      remove.title = "移除";
+      right.append(remove);
     }
-    card.body = node("div");
-    card.status = node("div",key ? "待分析" : "等待读取消息","role-status");
-    card.status.setAttribute("role","status");
-    card.el.append(head,card.status,card.body);
+    head.append(who,right);
+    card.body = node("div","","persona-body");
+    card.el.append(head,card.body);
     cards.set(slot.id,card);
     if (old) old.el.replaceWith(card.el);
     else $("reactionsContainer").append(card.el);
     if (key) restoreResult(card,manualAnalyze);
-
   }
+  updateBgJobs();
   updateControls();
 }
 async function restoreResult(card,manualAnalyze) {
@@ -212,7 +265,7 @@ async function restoreResult(card,manualAnalyze) {
     if (!isCurrent(card) || !result) return;
     card.result = result;
     card.restored = true;
-    card.status.textContent = result.sentParts > 0 ? (result.sentParts < replyParts(result).length ? "可继续使用下一条" : "本组话术已发出") : "已恢复上次结果";
+    card.status.textContent = result.sentParts > 0 ? (result.sentParts < replyParts(result).length ? "继续下一条" : "已全部发出") : "已复用缓存";
     render(card,result);
     const item = card.reading;
     if (!item.translation && card.messages.findLast(m=>m.role === "customer")?.text === item.messages.findLast(m=>m.role === "customer")?.text) {
@@ -220,7 +273,7 @@ async function restoreResult(card,manualAnalyze) {
       showReading(item);
     }
   } catch {
-    if (isCurrent(card)) card.status.textContent = "暂时无法读取缓存，可手动分析";
+    if (isCurrent(card)) card.status.textContent = "缓存不可用";
   } finally {
     card.loadingCache = false;
     if (isCurrent(card)) {
@@ -250,7 +303,7 @@ function scheduleAI() {
       enqueue(card,"","",true);
     } else {
       const seconds = Math.ceil(remaining / 1000);
-      card.status.textContent = seconds + " 秒后自动分析";
+      card.status.textContent = seconds + "s 后分析";
       nextTick = Math.min(nextTick, remaining - (seconds - 1) * 1000);
     }
   }
@@ -270,20 +323,20 @@ function enqueue(card, previous, revision, automatic = false, change = null) {
   const key = card.deliveryKey || card.key;
   activeJobs.set(key,card);
   queue.push({key,card,previous,revision,automatic,change,providerSettings:{...settings}});
-  updateControls(); drain();
+  updateBgJobs(); updateControls(); drain();
 }
 function drain() {
   while (running < 2 && queue.length) {
     const job = queue.shift();
     if (job.automatic && !settings.autoAnalyze) {
       activeJobs.delete(job.key);
-      job.card.busy = false; job.card.status.textContent = "待分析"; continue;
+      job.card.busy = false; job.card.status.textContent = "待分析"; updateBgJobs(); continue;
     }
     running++;
     analyze(job).finally(()=>{
       activeJobs.delete(job.key);
       job.card.busy = false;
-      running--; drain(); updateControls();
+      running--; updateBgJobs(); drain(); updateControls();
     });
   }
 }
@@ -419,7 +472,7 @@ async function refresh() {
   $("addWhitelistBtn").classList.add("hidden");
   $("pairBtn").classList.add("hidden");
   if (!tabId || !/^https?:/.test(pageUrl)) {
-    $("sitePill").textContent = "非网页标签"; banner("打开支持的网页后即可读取。"); return;
+    $("sitePill").className = "site-dot muted"; $("sitePill").title = "非网页标签"; banner("打开支持的网页后自动读取。"); return;
   }
   try {
     const status = await chrome.tabs.sendMessage(tabId,{type:"GET_PAGE_STATUS"});
@@ -429,20 +482,20 @@ async function refresh() {
     activeAdapter = !desk ? "web" : new URL(pageUrl).pathname.startsWith("/email") ? "desk-email" : "desk-tg";
     bindScene();
 
-    $("sitePill").className = "pill " + (status.isWhitelisted ? "ok" : "muted");
-    $("sitePill").textContent = desk ? "Example Desk" : hostname;
+    $("sitePill").className = "site-dot " + (status.isWhitelisted ? "ok" : "muted");
+    $("sitePill").title = desk ? "Example Desk" : hostname;
     $("pairBtn").classList.toggle("hidden", !status.canPair);
     $("addWhitelistBtn").classList.toggle("hidden", status.isWhitelisted);
     if (!status.isWhitelisted || (desk && !status.thread)) {
       reset();
-      banner(status.canPair ? "请通过已登录的 Chrome 配对。" : desk ? "打开 Telegram 或邮件会话后自动读取。" : "加入白名单后，可自动读取当前内容。");
+      banner(status.canPair ? "请通过已登录的 Chrome 配对。" : desk ? "点开 Telegram 或邮件会话后自动读取。" : `${hostname} 未在白名单中。`);
       return;
     }
     if (!changed && context) return;
     const res = await chrome.tabs.sendMessage(tabId,{type:"SCAN_CURRENT_VIEW"});
     if (seq !== tabSequence) return;
     if (res?.ok) await accept(res.payload);
-    else banner(res?.reason || "等待读取当前内容。");
+    else banner(res?.reason || "暂未检测到可读取的消息。");
   } catch {
     if (seq === tabSequence) banner("请刷新网页以连接 Sidecar。", true);
   }
@@ -450,8 +503,9 @@ async function refresh() {
 async function analyze({key, card:item, previous, revision, change, providerSettings}) {
   item.attempted = true;
   const started = performance.now();
-  const label = revision ? "正在修订… " : "正在分析… ";
+  const label = revision ? "修订中 " : "分析中 ";
   const statuses = revision && item.revisionNotice ? [item.status,item.revisionNotice] : [item.status];
+  if (revision && item.revisionNotice) item.revisionNotice.classList.remove("hidden");
   const counters = statuses.map(status => {
     status.textContent = label;
     const elapsed = node("span");
@@ -541,15 +595,19 @@ async function analyze({key, card:item, previous, revision, change, providerSett
     }
     if (isCurrent(item)) {
       item.status.textContent = err.message;
-      if (revision && item.revisionNotice) item.revisionNotice.textContent = err.message;
+      if (revision && item.revisionNotice) {
+        item.revisionNotice.textContent = err.message;
+        item.revisionNotice.classList.remove("hidden");
+      }
       $("cockpitLogin").classList.toggle("hidden",!err.needsLogin);
     }
   } finally {
     clearInterval(timer);
     if (item.submitRevision) item.submitRevision.disabled = false;
+    if (item.quickChips) item.quickChips.forEach(btn => { btn.disabled = false; });
   }
 }
-async function deliver(item,result,copy,index = 0) {
+async function deliver(item,result,copy,index = 0,btn = null) {
   const parts = replyParts(result);
   const part = {...parts[index],index,count:parts.length};
   const text = part.target;
@@ -571,67 +629,113 @@ async function deliver(item,result,copy,index = 0) {
         context:{site:item.context.site,hash:delivery.context.hash}});
       if (!res?.ok) throw new Error(res?.reason || "填入失败。");
     }
+    flashButton(btn, copy ? "已复制 ✓" : "已填入 ✓");
     const event = eventFor(item,"copied",result,{part});
     const afterId = Number(delivery.messages.at(-1)?.id);
     const intent = item.context.threadKey && Number.isFinite(afterId)
       ? {...event,id:crypto.randomUUID(),afterId,originAction:copy ? "copy" : "fill"} : null;
     if (copy || intent) {
       try { await queueEvent(copy ? event : null,intent); }
-      catch { item.status.textContent = (copy ? "已复制" : "已填入") + "，但本机过程记录暂存失败。"; return; }
+      catch { item.status.textContent = (copy ? "已复制" : "已填入") + " · 暂存失败"; return; }
     }
-    item.status.textContent = copy ? "已复制，正在保存采用记录…" : "已填入目标语正文，请在网页核对后发送。";
+    item.status.textContent = copy ? "已复制" : "已填入，请核对发送";
     if (copy) {
-      try { await flushEvents(cockpit); item.status.textContent = "已复制并保存采用记录。"; }
-      catch { item.status.textContent = "已复制，记录已在本机暂存，等待同步。"; }
+      try { await flushEvents(cockpit); item.status.textContent = "已复制并记录"; }
+      catch { item.status.textContent = "已复制 · 待同步"; }
     }
   } catch (err) { if (isCurrent(item)) item.status.textContent = err.message; }
 }
 function render(item,r) {
   const card = item.body;
   card.replaceChildren();
-  for (const [title,body] of [["内心状态",r.thoughtZh],["建议行动",r.actionZh],["拟回复思路",r.draftZh]]) {
-    if (body) card.append(node("h3",title,"supporting-label"),node("p",body,"supporting-copy"));
-  }
   const parts = replyParts(r);
   const sent = r.sentParts || 0;
   const multiple = parts.length > 1;
-  if (parts.length) card.append(node("h3","最终话术"));
-  for (const [index,part] of parts.entries()) {
-    const block = node("div","",multiple ? "reply-part" : "");
-    if (multiple) block.append(node("span",`第 ${index+1} 条` + (index < sent ? " · 已发出" : ""),"tag"));
-    block.append(node("p",part.zh,"draft"));
-    const target = node("details");
-    target.append(node("summary","目标语 · " + r.languageZh),node("p",part.target));
-    block.append(target);
-    if (multiple && index >= sent) {
-      const actions = node("div","","calib-row");
-      actions.append(action("复制此条",()=>deliver(item,r,true,index)),action("填入此条",()=>deliver(item,r,false,index),true));
-      block.append(actions);
+
+  if (parts.length) {
+    const zone = node("div","","draft-zone");
+    for (const [index,part] of parts.entries()) {
+      const block = node("div","",multiple ? "reply-part" : "");
+      if (multiple) block.append(node("span",`第 ${index+1} 条` + (index < sent ? " · 已发出" : ""),"tag"));
+      block.append(node("p",part.zh,"draft-text"));
+      const target = node("details","","target-details");
+      target.append(node("summary","目标语 · " + (r.languageZh || "原文")),node("p",part.target));
+      block.append(target);
+      if (index >= sent) {
+        const actions = node("div","","draft-actions");
+        const copyBtn = action(multiple ? "复制此条" : "复制",()=>deliver(item,r,true,index,copyBtn),"btn-pill");
+        const fillBtn = action(multiple ? "填入此条" : "填入回复框",()=>deliver(item,r,false,index,fillBtn),"btn-pill btn-primary-xs");
+        actions.append(copyBtn,fillBtn);
+        block.append(actions);
+      }
+      zone.append(block);
     }
-    card.append(block);
+    card.append(zone);
+  } else if (r.actionZh) {
+    const advice = node("div","","advice-zone");
+    advice.append(node("div","建议行动","advice-label"),node("p",r.actionZh));
+    card.append(advice);
   }
-  const form = node("form","","revision hidden");
-  const input = node("textarea"); input.placeholder = "用中文说明修改要求"; input.required = true; input.maxLength = 600;
-  input.setAttribute("aria-label","修改要求");
-  const submit = node("button","按要求重写");
-  const notice = node("div","","role-status");
-  notice.setAttribute("role","status");
-  item.revisionNotice = notice;
-  item.submitRevision = submit;
-  form.append(input,submit,notice);
-  form.onsubmit = e => {
-    e.preventDefault();
-    const revision = input.value.trim();
-    if (!revision || item.busy || submit.disabled) return;
-    submit.disabled = true;
-    const change = eventFor(item,"revision_requested",r,{instruction:revision});
-    notice.textContent = "等待修订…";
-    enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
-  };
-  const buttons = node("div","","calib-row");
-  if (!parts.length || sent < parts.length) buttons.append(action(sent ? "调整剩余话术" : "调整",()=>{form.classList.toggle("hidden");input.focus();}));
-  if (!multiple && r.targetText) buttons.append(action("复制",()=>deliver(item,r,true)),action("填入回复框",()=>deliver(item,r,false),true));
-  card.append(buttons,form);
+
+  if (!parts.length || sent < parts.length) {
+    const dock = node("div","","revision-dock");
+    const submitRevision = text => {
+      const revision = text.trim();
+      if (!revision || item.busy || submit.disabled) return;
+      submit.disabled = true;
+      quickBtns.forEach(b => { b.disabled = true; });
+      const change = eventFor(item,"revision_requested",r,{instruction:revision});
+      notice.textContent = "等待修订…";
+      notice.classList.remove("hidden");
+      enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
+    };
+    const chips = node("div","","quick-chips");
+    const quickBtns = QUICK_REVISIONS.map(([label,prompt]) => {
+      const btn = action(label,()=>submitRevision(prompt),"quick-chip");
+      chips.append(btn);
+      return btn;
+    });
+    item.quickChips = quickBtns;
+    const form = node("form","","revision-form");
+    const input = node("input","","revision-input");
+    input.type = "text";
+    input.placeholder = sent ? "一句中文调整剩余话术…" : "一句中文微调，回车直发…";
+    input.maxLength = 600;
+    input.setAttribute("aria-label","修改要求");
+    const submit = node("button","重写","btn-pill revision-submit");
+    submit.type = "submit";
+    const notice = node("div","","revision-notice hidden");
+    notice.setAttribute("role","status");
+    item.revisionNotice = notice;
+    item.submitRevision = submit;
+    input.addEventListener("keydown", e => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); submitRevision(input.value); }
+    });
+    form.onsubmit = e => { e.preventDefault(); submitRevision(input.value); };
+    form.append(input,submit);
+    dock.append(chips,form,notice);
+    card.append(dock);
+  }
+
+  const thinkingRows = [
+    ["内心状态",r.thoughtZh],
+    ...(parts.length ? [["建议行动",r.actionZh]] : []),
+    ["拟回复思路",r.draftZh]
+  ].filter(([,body]) => body);
+  if (thinkingRows.length) {
+    const details = node("details","","thinking-details");
+    const preview = (r.actionZh || r.thoughtZh || "").replace(/\s+/g," ").slice(0,26);
+    details.append(node("summary", parts.length && preview ? `思路 · ${preview}${preview.length >= 26 ? "…" : ""}` : "判断与思路"));
+    const grid = node("div","","thinking-grid");
+    for (const [title,body] of thinkingRows) {
+      const row = node("div","","thinking-item");
+      row.append(node("h3",title),node("p",body));
+      grid.append(row);
+    }
+    details.append(grid);
+    card.append(details);
+  }
+
   if (!item.scene.library) {
     const feedback = node("div","","calib-row");
     for (const [label,verdict] of [["像","good"],["偏离","off"]]) {
@@ -640,12 +744,11 @@ function render(item,r) {
           reaction:{thought:r.thoughtZh,action:r.actionZh,willReply:!!r.finalZh,reply:r.finalZh}});
         calibrationLog = calibrationLog.slice(0,200);
         await chrome.storage.local.set({calibrationLog}); btn.disabled = true;
-      });
+      },"btn-chip");
       feedback.append(btn);
     }
     card.append(feedback);
   }
-
 }
 function providerFields() {
   const p = $("providerSelect").value;
@@ -664,8 +767,10 @@ function syncSettings() {
   $("dwellSecInput").value = dwellMs / 1000;
   $("whitelistInput").value = settings.whitelist.join("\n");
   $("personasJsonInput").value = JSON.stringify(personas,null,2);
+  syncDelayPresets();
   providerFields();
 }
+$("settingsToggleBtn").onclick = () => setSettingsOpen(!settingsOpen);
 $("autoSenseToggle").onchange = async e => {
   settings.autoAnalyze = e.target.checked;
   scheduleAI();
@@ -709,9 +814,16 @@ $("translateBtn").onclick = async () => {
     if (reading === item) { banner(err.message,true); if(err.needsLogin) $("cockpitLogin").classList.remove("hidden"); }
   } finally { item.translating = false; if (reading === item) showReading(item); }
 };
+function syncDelayPresets() {
+  const sec = dwellMs / 1000;
+  document.querySelectorAll(".preset-btn").forEach(btn => {
+    btn.classList.toggle("active", Number(btn.dataset.delay) === sec);
+  });
+}
 function applyDelay(value) {
   const difference = value - dwellMs;
   dwellMs = value;
+  syncDelayPresets();
   if (difference && ready) {
     for (const card of cards.values()) {
       if (card.autoAt != null) card.autoAt += difference;
@@ -719,7 +831,15 @@ function applyDelay(value) {
     scheduleAI();
   }
 }
-
+async function persistDelay(seconds) {
+  const value = seconds * 1000;
+  try {
+    await chrome.storage.local.set({dwellMs:value});
+    applyDelay(value);
+    $("dwellSecInput").value = seconds;
+    $("configMsg").textContent = "等待时间已保存。";
+  } catch (err) { $("configMsg").textContent = err.message; }
+}
 async function saveDelay(e) {
   const field = e.target;
   if (!ready || !field.validity.valid) return;
@@ -732,6 +852,9 @@ async function saveDelay(e) {
     }
   } catch (err) { $("configMsg").textContent = err.message; }
 }
+document.querySelectorAll(".preset-btn").forEach(btn => {
+  btn.onclick = () => { if (ready) persistDelay(Number(btn.dataset.delay)); };
+});
 $("dwellSecInput").oninput = saveDelay;
 $("dwellSecInput").onchange = saveDelay;
 $("providerSelect").onchange = providerFields;
@@ -766,10 +889,7 @@ $("exportCalibBtn").onclick = () => {
   const url = URL.createObjectURL(new Blob([md || "暂无记录"],{type:"text/markdown"}));
   const link = node("a"); link.href=url; link.download="sidecar-calibration.md"; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
-document.querySelectorAll(".tab").forEach(btn => btn.onclick = () => {
-  document.querySelectorAll(".tab").forEach(el=>el.classList.toggle("active",el===btn));
-  document.querySelectorAll(".tab-panel").forEach(el=>el.classList.toggle("active",el.id==="tab-"+btn.dataset.tab));
-});
+
 chrome.runtime.onMessage.addListener((msg,sender) => {
   if (ready && msg.type === "CONTEXT_DETECTED" && sender.tab?.id === tabId && sender.tab?.url === pageUrl &&
       activeAdapter) accept(msg.payload);
