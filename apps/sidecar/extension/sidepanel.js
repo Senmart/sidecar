@@ -365,6 +365,10 @@ async function analyze(item, previous, revision, change) {
     } else {
       const guidance = await cockpit("guidance",{scene:item.scene.id,persona:item.persona.id,thread:payload.thread});
       payload.writingFeedback = guidance.text;
+      if (item.scene.sources?.includes("desk-read-api")) {
+        payload.draftedAt = new Date().toISOString();
+        payload.timingRule = "结合拟稿时间、原消息 received_at 和双方约定判断谁在等。客户确实久等或我方失约，简短致歉后答正题；客户刚回来则正常接话。时间缺失不猜。";
+      }
       if (item.reading.registration?.state) {
         payload.registration = item.reading.registration;
         payload.registrationRule = "按已核验的账号状态拟稿。";
