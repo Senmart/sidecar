@@ -134,7 +134,7 @@ function syncCards() {
     const messages = !item ? [] : sources ? item.messages : pageHistory(item.context);
     const key = item?.ready && messages.some(m=>m.role === "customer")
       ? JSON.stringify([slot.id,item.context.threadKey || pageUrl,sceneKey,persona.id,persona.profile,persona.replyInstructions || "",
-        item.contactName || "",...((settings.provider === "codex" || scene.library)
+        item.contactName || "",...(sources && item.registration?.state ? [item.registration] : []),...((settings.provider === "codex" || scene.library)
           ? ["codex","gpt-6.2-astra","high","fast"]
           : [settings.provider,settings.model,settings.baseUrl,settings.localBridgeUrl]),messageKey(messages)]) : "";
     const old = cards.get(slot.id);
@@ -178,7 +178,8 @@ async function restoreResult(card) {
     let result = await readResult(chrome.storage.local,card.cacheKey);
     const old = card.reading.carry?.get(card.slot.id);
     if (!result && old?.persona.id === card.persona.id && old.scene.id === card.scene.id && old.result) {
-      result = continuedReply(old.messages,card.messages,old.result);
+      if (JSON.stringify(old.registration) === JSON.stringify(card.reading.registration))
+        result = continuedReply(old.messages,card.messages,old.result);
       if (result && isCurrent(card)) await writeResult(chrome.storage.local,card.cacheKey,result);
     }
     if (!isCurrent(card) || !result) return;
@@ -259,7 +260,7 @@ async function accept(ctx, force = false) {
   }
   const carry = ctx.threadKey && ctx.threadKey === context?.threadKey
     ? new Map([...cards].filter(([,card]) => card.result && replyParts(card.result).length > 1)
-      .map(([id,card])=>[id,{persona:card.persona,scene:card.scene,messages:card.messages,result:card.result}])) : null;
+      .map(([id,card])=>[id,{persona:card.persona,scene:card.scene,messages:card.messages,result:card.result,registration:card.reading.registration}])) : null;
   reset(); context = ctx;
   const page = pageHistory(ctx);
   const item = {context:ctx,url:pageUrl,messages:page,source:"网页",ready:false,carry};
@@ -281,6 +282,7 @@ async function accept(ctx, force = false) {
       const data = await cockpit("context",{threadKey:ctx.threadKey});
       if (reading !== item) return;
       if (data.complete !== true) throw new Error("未确认历史已读完，请刷新后重试。");
+      item.registration = data.registration || {};
       item.messages = joinHistory(page,data.messages); item.contactName = data.contactName || "";
       item.source = data.messages.length ? (page.length ? "网页 · Desk API" : "Desk API") : "网页 · API 暂无消息";
     } catch(err) {
@@ -363,6 +365,10 @@ async function analyze(item, previous, revision, change) {
     } else {
       const guidance = await cockpit("guidance",{scene:item.scene.id,persona:item.persona.id,thread:payload.thread});
       payload.writingFeedback = guidance.text;
+      if (item.reading.registration?.state) {
+        payload.registration = item.reading.registration;
+        payload.registrationRule = "按已核验的账号状态拟稿。";
+      }
       const res = await chrome.runtime.sendMessage({type:"ANALYZE_CONTEXT",payload:{
         context:{...item.context,messages:payload.messages}, personas:[item.persona], settings, conversation:payload}});
       if (!res?.ok) throw new Error(res?.error || "生成失败。");
