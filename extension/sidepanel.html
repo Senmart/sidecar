@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sidecar</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="topbar" aria-label="侧栏顶栏">
+    <div class="topbar-main">
+      <span id="sitePill" class="site-dot muted" title="检测站点中…"></span>
+      <select id="sceneSelect" class="scene-select" aria-label="沟通场景"></select>
+    </div>
+    <div class="topbar-actions">
+      <span id="bgJobsPill" class="bg-jobs hidden" title="其他会话正在后台分析"></span>
+      <button type="button" id="readBtn" class="icon-btn" title="刷新消息" aria-label="刷新消息" disabled>
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65" />
+          <path d="M13.5 2.75v2.75h-2.75" />
+        </svg>
+      </button>
+      <button type="button" id="settingsToggleBtn" class="icon-btn" title="设置" aria-label="打开设置" aria-pressed="false">
+        <svg class="icon-gear" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="2.2" />
+          <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" />
+        </svg>
+        <svg class="icon-back hidden" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 3.5 5.5 8 10 12.5" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section id="tab-live" class="tab-panel active">
+      <section id="contextCard" class="card context-card hidden">
+        <div id="contextMeta" class="context-head">
+          <div class="context-who">
+            <span id="ctxAuthor" class="ctx-author"></span>
+            <span id="ctxSource" class="tag"></span>
+          </div>
+          <button type="button" id="translateBtn" class="btn-chip hidden">翻译</button>
+        </div>
+        <div class="message-preview">
+          <div id="ctxText" class="ctx-body collapsed"></div>
+          <button type="button" id="messageDisclosure" class="hidden" aria-controls="ctxText" aria-expanded="false">展开全文</button>
+        </div>
+      </section>
+
+      <div id="siteActions" class="site-actions">
+        <button type="button" id="addWhitelistBtn" class="btn-pill hidden">加入白名单</button>
+      </div>
+
+      <div id="statusBanner" class="banner hidden" role="status"></div>
+
+      <div class="analysis-controls">
+        <label class="switch-label">
+          <input type="checkbox" id="autoSenseToggle" class="switch-input" />
+          <span>自动分析</span>
+        </label>
+        <span id="replyHint" role="status"></span>
+        <button type="button" id="scanNowBtn" class="btn-pill btn-primary-xs" disabled>分析当前对话</button>
+      </div>
+
+      <div id="reactionsContainer" class="reactions-list"></div>
+      <button type="button" id="addPersonaBtn" class="add-persona">+ 新增人设</button>
+    </section>
+
+    <section id="tab-config" class="tab-panel settings-view">
+      <section class="card settings-card">
+        <div class="settings-row">
+          <div>
+            <h2>本机 Codex 优先</h2>
+            <p id="bridgeStatusText" class="muted-copy">检测本机伴侣…</p>
+          </div>
+        </div>
+        <div class="form-group"><label for="localModel">本机模型 · 默认 gpt-6.2-sol</label><input id="localModel" value="gpt-6.2-sol"></div>
+        <div class="form-group"><label for="reasoning">思考强度 · 默认 high</label><select id="reasoning"><option>low</option><option>medium</option><option selected>high</option></select></div>
+        <div class="form-group"><label for="tier">速度 · 默认 ultrafast（超快）</label><select id="tier"><option value="ultrafast">ultrafast · 超快</option><option value="priority">priority · 优先</option></select></div>
+      </section>
+      <section class="card settings-card">
+        <h2>远端兜底</h2>
+        <p class="muted-copy">本机伴侣或 CLI 不可用时，使用此通道处理当前内容。</p>
+        <div class="form-group"><label for="providerSelect">API 通道</label><select id="providerSelect"><option value="openai">OpenAI 兼容接口</option><option value="gemini">Gemini</option></select></div>
+        <div class="form-group"><label for="apiKeyInput">API Key</label><input type="password" autocomplete="off" id="apiKeyInput"></div>
+        <div id="baseUrlGroup" class="form-group"><label for="baseUrlInput">接口地址</label><input id="baseUrlInput" placeholder="https://api.openai.com/v1"></div>
+        <div class="form-group"><label for="modelInput">远端模型</label><input id="modelInput" placeholder="服务商提供的模型名称"></div>
+      </section>
+      <section class="card settings-card">
+        <div class="form-group">
+          <label for="dwellSecInput">自动分析等待（秒，修改即保存）</label>
+          <div class="delay-row">
+            <div class="preset-group" role="group" aria-label="快捷等待时长">
+              <button type="button" class="preset-btn" data-delay="0">0s</button>
+              <button type="button" class="preset-btn" data-delay="1.5">1.5s</button>
+              <button type="button" class="preset-btn" data-delay="3">3s</button>
+            </div>
+            <input type="number" id="dwellSecInput" class="delay-input" required min="0" max="15" step="0.5" value="3" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="whitelistInput">白名单域名（每行一个）</label>
+          <textarea id="whitelistInput" rows="3"></textarea>
+        </div>
+
+        <details class="advanced-settings">
+          <summary>高级与兼容设置</summary>
+          <div class="advanced-body">
+            <div class="form-group">
+              <label for="personasJsonInput">人设配置（JSON，与 Sidecar/config/personas.json 同构）</label>
+              <textarea id="personasJsonInput" rows="7" class="mono"></textarea>
+            </div>
+
+            <div class="btn-row">
+              <button type="button" id="exportCalibBtn" class="btn-pill">导出校准日志</button>
+            </div>
+          </div>
+        </details>
+
+        <div class="settings-footer">
+          <button type="button" id="saveConfigBtn" class="btn-pill btn-primary-xs">保存设置</button>
+          <div id="configMsg" class="config-msg" role="status"></div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+[
+  {
+    "id": "public",
+    "label": "公开交流",
+    "channel": "comment",
+    "adapter": "web",
+    "instruction": "结合帖子与评论内容，判断是否值得回应。无需回复时留空最终话术并给出判断；值得回应时写简短自然、有信息增量的评论。"
+  },
+  {
+    "id": "private",
+    "label": "私聊（IM）",
+    "channel": "im",
+    "adapter": "any",
+    "instruction": "结合对话上下文判断当前是谁在等待、对方真正关心什么，给出自然简洁的回复或下一步建议。"
+  },
+  {
+    "id": "email",
+    "label": "邮件沟通",
+    "channel": "email",
+    "adapter": "any",
+    "instruction": "结合邮件往来与核心诉求，给出清晰、有条理、可直接发送的邮件回复正文。"
+  }
+]
