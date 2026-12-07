@@ -1,4 +1,4 @@
-import {availableScenes, continuedReply, emailHistory, joinHistory, pageHistory, replyParts} from "./conversation.mjs";
+import {availableScenes, awaitingReply, sameReading, holdReading, continuedReply, emailHistory, joinHistory, pageHistory, replyParts} from "./conversation.mjs";
 
 import {pruneResults, readResult, resultKey, writeResult} from "./result-cache.mjs";
 
@@ -16,6 +16,8 @@ let tabId, pageUrl, hostname, activeAdapter = "web", context, reading;
 const cards = new Map();
 const queue = [];
 let running = 0;
+// context tracks the observed page. reading owns the cards the operator is reviewing.
+let pendingReading = null, loadingContext = false;
 let tabSequence = 0, autoTimer, ready = false;
 
 function messageKey(rows) {
@@ -56,7 +58,8 @@ function isCurrent(card) {
 }
 function reset() {
   clearTimeout(autoTimer);
-  context = reading = null;
+  context = reading = pendingReading = null;
+  loadingContext = false;
   setMessageExpanded(false);
   cards.clear();
   queue.length = 0;
@@ -116,12 +119,27 @@ function showReading(item) {
 }
 function updateControls() {
   const button = $("scanNowBtn");
+  if (pendingReading) {
+    button.disabled = loadingContext || !pendingReading.messages.some(m=>m.role === "customer");
+    button.textContent = pendingReading.messages.at(-1)?.role === "customer" ? "分析最新消息" : "分析当前对话";
+    return;
+  }
   const available = [...cards.values()].filter(c=>c.key && !c.loadingCache && !c.busy);
-  button.disabled = !available.length;
+  button.disabled = loadingContext || !available.length;
   button.textContent = available.some(c=>c.restored) && available.every(c=>c.result)
     ? "重新分析" : "分析当前对话";
 }
-function syncCards() {
+function cardKey(slot, item, scene, persona, messages) {
+  const sceneKey = scene.library === "example"
+    ? scene.id + "/" + new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Shanghai"}).format(new Date())
+    : scene.id;
+  return item?.ready && messages.some(m=>m.role === "customer")
+      ? JSON.stringify([slot.id,item.context.threadKey || pageUrl,sceneKey,persona.id,persona.profile,persona.replyInstructions || "",
+        item.contactName || "",...(scene.sources?.includes("desk-read-api") && item.registration?.state ? [item.registration] : []),...((settings.provider === "codex" || scene.library)
+          ? ["codex","gpt-6.2-sol","high","ultrafast"]
+          : [settings.provider,settings.model,settings.baseUrl,settings.localBridgeUrl]),messageKey(messages)]) : "";
+}
+function syncCards(manualAnalyze = false) {
   const slots = settings.slots;
   const item = reading;
   const enabled = personas.filter(p=>p.enabled !== false);
@@ -129,19 +147,12 @@ function syncCards() {
     if (!slots.some(slot=>slot.id === id)) {card.el.remove(); cards.delete(id);}
   }
   const scene = currentScene();
-  const sceneKey = scene.library === "example"
-    ? scene.id + "/" + new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Shanghai"}).format(new Date())
-    : scene.id;
   for (const slot of slots) {
     const persona = enabled.find(p=>p.id === slot.personaId) || enabled[0];
     if (!persona) continue;
     const sources = scene.sources?.includes("desk-read-api");
     const messages = !item ? [] : sources ? item.messages : pageHistory(item.context);
-    const key = item?.ready && messages.some(m=>m.role === "customer")
-      ? JSON.stringify([slot.id,item.context.threadKey || pageUrl,sceneKey,persona.id,persona.profile,persona.replyInstructions || "",
-        item.contactName || "",...(sources && item.registration?.state ? [item.registration] : []),...((settings.provider === "codex" || scene.library)
-          ? ["codex","gpt-6.2-sol","high","ultrafast"]
-          : [settings.provider,settings.model,settings.baseUrl,settings.localBridgeUrl]),messageKey(messages)]) : "";
+    const key = cardKey(slot,item,scene,persona,messages);
     const old = cards.get(slot.id);
     if (old && old.scene.id === scene.id && old.persona.id === persona.id && old.reading === item && old.key === key) continue;
     const card = {slot,reading:item,context:item?.context,persona,scene,messages,key,attempted:false,
@@ -172,21 +183,15 @@ function syncCards() {
     cards.set(slot.id,card);
     if (old) old.el.replaceWith(card.el);
     else $("reactionsContainer").append(card.el);
-    if (key) restoreResult(card);
+    if (key) restoreResult(card,manualAnalyze);
 
   }
   updateControls();
 }
-async function restoreResult(card) {
+async function restoreResult(card,manualAnalyze) {
   try {
     card.cacheKey = await resultKey(card.key);
-    let result = await readResult(chrome.storage.local,card.cacheKey);
-    const old = card.reading.carry?.get(card.slot.id);
-    if (!result && old?.persona.id === card.persona.id && old.scene.id === card.scene.id && old.result) {
-      if (JSON.stringify(old.registration) === JSON.stringify(card.reading.registration))
-        result = continuedReply(old.messages,card.messages,old.result);
-      if (result && isCurrent(card)) await writeResult(chrome.storage.local,card.cacheKey,result);
-    }
+    const result = await readResult(chrome.storage.local,card.cacheKey);
     if (!isCurrent(card) || !result) return;
     card.result = result;
     card.restored = true;
@@ -201,7 +206,11 @@ async function restoreResult(card) {
     if (isCurrent(card)) card.status.textContent = "暂时无法读取缓存，可手动分析";
   } finally {
     card.loadingCache = false;
-    if (isCurrent(card)) { updateControls(); scheduleAI(); }
+    if (isCurrent(card)) {
+      updateControls();
+      if (manualAnalyze && !card.result) enqueue(card,"","",false);
+      else scheduleAI();
+    }
   }
 }
 function scheduleAI() {
@@ -209,7 +218,8 @@ function scheduleAI() {
   const now = Date.now();
   let nextTick = Infinity;
   for (const card of cards.values()) {
-    if (!settings.autoAnalyze || !card.key || card.loadingCache || card.busy || card.attempted || card.result) {
+    if (!settings.autoAnalyze || loadingContext || pendingReading ||
+        !awaitingReply(card.context?.threadKey,card.messages) || !card.key || card.loadingCache || card.busy || card.attempted || card.result) {
       if (card.autoAt != null) {
         card.autoAt = null;
         if (!card.busy && !card.attempted && !card.result) card.status.textContent = "待分析";
@@ -247,13 +257,51 @@ function drain() {
   while (running < 2 && queue.length) {
     const job = queue.shift();
     if (!isCurrent(job.card)) continue;
-    if (job.automatic && !settings.autoAnalyze) {
+    if (job.automatic && (!settings.autoAnalyze || loadingContext || pendingReading)) {
       job.card.busy = false; job.card.status.textContent = "待分析"; continue;
     }
     running++;
     analyze(job.card,job.previous,job.revision,job.change).finally(()=>{running--; drain(); updateControls();});
   }
 }
+function displayReading(item, manualAnalyze = false) {
+  reset();
+  context = item.context;
+  reading = item;
+  showReading(item); syncCards(manualAnalyze); banner(""); scheduleAI();
+}
+
+function stageReading(item) {
+  const old = reading.messages;
+  const known = new Set(old.filter(m=>m.role === "customer").map(m=>m.id));
+  const added = item.messages.filter(m=>m.role === "customer" && !known.has(m.id)).length;
+  pendingReading = item;
+  const outgoing = item.messages.at(-1)?.role === "staff";
+  banner(outgoing ? "我方已回复，当前分析保留。" :
+    added ? `收到 ${added} 条新来信，当前分析保留。` : "会话内容已更新，当前分析保留。");
+  for (const card of cards.values()) {
+    // A matching outbound part is the only change that permits continuing the old draft.
+    if (!card.result || card.busy || !outgoing ||
+        JSON.stringify(card.reading.registration) !== JSON.stringify(item.registration)) continue;
+    if (card.deliveryReading && sameReading(card.deliveryReading,item)) {
+      card.deliveryReading = item;
+      continue;
+    }
+    const result = continuedReply(card.deliveryReading?.messages || card.messages,item.messages,card.result);
+    if (!result) continue;
+    card.deliveryReading = item;
+    card.result = result;
+    card.status.textContent = result.sentParts < replyParts(result).length ? "可继续使用下一条" : "本组话术已发出";
+    render(card,result);
+    const identity = cardKey(card.slot,item,card.scene,card.persona,item.messages);
+    resultKey(identity).then(key=>{
+      if (isCurrent(card) && card.result === result) card.cacheKey = key;
+      return writeResult(chrome.storage.local,key,result);
+    }).catch(()=>{});
+  }
+  updateControls(); scheduleAI();
+}
+
 async function accept(ctx, force = false) {
   if (!ctx) return;
   if (!force && context?.hash === ctx.hash) {
@@ -264,21 +312,26 @@ async function accept(ctx, force = false) {
     }
     return;
   }
-  const carry = ctx.threadKey && ctx.threadKey === context?.threadKey
-    ? new Map([...cards].filter(([,card]) => card.result && replyParts(card.result).length > 1)
-      .map(([id,card])=>[id,{persona:card.persona,scene:card.scene,messages:card.messages,result:card.result,registration:card.reading.registration}])) : null;
-  reset(); context = ctx;
+  const keepView = reading?.ready && ctx.threadKey && ctx.threadKey === reading.context.threadKey &&
+    reading.sceneId === currentScene().id;
+  if (!keepView) reset();
+  if (force) ctx = {...ctx};
+  context = ctx;
+  loadingContext = true;
   const page = pageHistory(ctx);
-  const item = {context:ctx,url:pageUrl,messages:page,source:"网页",ready:false,carry};
-  reading = item;
-  showReading(item); syncCards(); banner("");
+  const item = {context:ctx,url:pageUrl,sceneId:currentScene().id,messages:page,source:"网页",ready:false};
+  if (!keepView) {
+    reading = item;
+    showReading(item); syncCards(); banner("");
+  }
+  updateControls(); scheduleAI();
   // Already-open tabs may still run the previous content script until their next reload.
   const route = pageUrl?.match(/^https:\/\/desk\.example\/(?:telegram|email)\/([^/?#]+)/);
   const threadKey = route && decodeURIComponent(route[1]);
   const needsFullHistory = currentScene().sources?.includes("desk-read-api");
   if (needsFullHistory && (!threadKey || (ctx.threadKey && threadKey !== ctx.threadKey))) {
     item.source = "未取得完整会话";
-    showReading(item);
+    if (!keepView) showReading(item);
     banner("此页面没有可验证的完整私聊记录。请打开 Desk 的 Telegram 或邮件详情；普通网页可选「公开交流」。");
     return;
   }
@@ -286,7 +339,7 @@ async function accept(ctx, force = false) {
     ctx.threadKey = threadKey;
     try {
       const data = await cockpit("context",{threadKey:ctx.threadKey});
-      if (reading !== item) return;
+      if (context !== ctx) return;
       if (data.complete !== true) throw new Error("未确认历史已读完，请刷新后重试。");
       item.registration = data.registration || {};
       item.messages = ctx.adapter === "desk-email"
@@ -295,28 +348,41 @@ async function accept(ctx, force = false) {
       const hasPageRows = page.length || ctx.emailRows?.length;
       item.source = data.messages.length ? (hasPageRows ? "网页 · Desk API" : "Desk API") : "网页 · API 暂无消息";
     } catch(err) {
-      if (reading !== item) return;
+      if (context !== ctx) return;
       item.source = "完整会话读取失败";
-      showReading(item);
+      if (!keepView) showReading(item);
       banner(err.message + " 完整历史就绪后才能分析。",true);
       if (err.needsLogin) $("cockpitLogin").classList.remove("hidden");
       return;
     }
   }
-  if (reading !== item) return;
+  if (context !== ctx) return;
   const latest = item.messages.findLast(row=>row.role === "customer");
   if (latest && !latest.zh) {
     const detected = await chrome.i18n.detectLanguage(latest.text).catch(()=>null);
-    if (reading !== item) return;
+    if (context !== ctx) return;
     if (detected?.isReliable && /^zh(?:-|$)/.test(detected.languages?.[0]?.language || "")) latest.zh = latest.text;
   }
   if (ctx.threadKey) {
     await observeOutgoing(ctx.threadKey,item.messages);
-    if (reading !== item) return;
+    if (context !== ctx) return;
     flushEvents(cockpit).catch(()=>{});
   }
   item.ready = true;
-  showReading(item); syncCards(); scheduleAI();
+  loadingContext = false;
+  if (keepView && sameReading(reading,item)) {
+    reading.context = ctx;
+    pendingReading = null;
+    for (const card of cards.values()) card.context = ctx;
+    const incoming = reading.messages.findLast(m=>m.role === "customer");
+    if (incoming && latest?.zh) incoming.zh = latest.zh;
+    showReading(reading); banner(""); updateControls(); scheduleAI();
+  } else if (keepView && holdReading(reading,cards.values(),pendingReading)) {
+    stageReading(item);
+  } else {
+    displayReading(item);
+    if (ctx.threadKey && item.messages.at(-1)?.role === "staff") banner("我方已回复，可按需手动分析。");
+  }
 }
 async function refresh() {
   if (!ready) return;
@@ -376,7 +442,7 @@ async function analyze(item, previous, revision, change) {
     await flushEvents(cockpit);
     const delivered = revision && item.result ? replyParts(item.result).slice(0,item.result.sentParts || 0) : [];
     const pending = revision && item.result ? replyParts(item.result).slice(delivered.length) : [];
-    const payload = {messages:item.messages.map(({zh,...message}) => message), persona:item.persona,
+    const payload = {messages:(item.deliveryReading?.messages || item.messages).map(({zh,...message}) => message), persona:item.persona,
       scene:item.scene.id, thread:threadOf(item), previous, revision, previousTarget:pending.map(p=>p.target).join("\n\n"),
       previousLanguage:revision ? item.result?.languageZh || "" : "", contactName:item.contactName || "",
       incomingZh:item.messages.findLast(row=>row.role === "customer")?.zh || ""};
@@ -462,21 +528,23 @@ async function deliver(item,result,copy,index = 0) {
   try {
     const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
     if (!isCurrent(item) || item.result !== result || tab?.id !== tabId || tab?.url !== pageUrl) throw new Error("会话已切换，请重新核对。");
+    const delivery = item.deliveryReading || item.reading;
+    if (loadingContext || (pendingReading && pendingReading !== delivery)) throw new Error("会话已更新，请先核对最新消息。");
     if (item.scene.sources?.includes("desk-read-api") && !pageHistory(item.context).some(row=>row.role === "customer")) {
       const updated = await cockpit("context", {threadKey:item.context.threadKey});
-      if (messageKey(updated.messages) !== messageKey(item.messages) || !isCurrent(item)) {
-        if (isCurrent(item)) await accept(item.context,true);
+      if (messageKey(updated.messages) !== messageKey(delivery.messages) || !isCurrent(item) || loadingContext || (pendingReading && pendingReading !== delivery)) {
+        if (isCurrent(item)) await accept(context,true);
         throw new Error("会话资料已更新，请重新核对。");
       }
     }
     if (copy) await navigator.clipboard.writeText(text);
     else {
       const res = await chrome.tabs.sendMessage(tabId,{type:"FILL_REPLY_BOX",text,
-        context:{site:item.context.site,hash:item.context.hash}});
+        context:{site:item.context.site,hash:delivery.context.hash}});
       if (!res?.ok) throw new Error(res?.reason || "填入失败。");
     }
     const event = eventFor(item,"copied",result,{part});
-    const afterId = Number(item.messages.at(-1)?.id);
+    const afterId = Number(delivery.messages.at(-1)?.id);
     const intent = item.context.threadKey && Number.isFinite(afterId)
       ? {...event,id:crypto.randomUUID(),afterId,originAction:copy ? "copy" : "fill"} : null;
     if (copy || intent) {
@@ -596,7 +664,11 @@ $("sceneSelect").onchange = () => {
   if (context) accept(context,true);
   else syncCards();
 };
-$("scanNowBtn").onclick = () => enqueueMissing(false);
+$("scanNowBtn").onclick = () => {
+  if (loadingContext) return;
+  if (pendingReading) displayReading(pendingReading,true);
+  else enqueueMissing(false);
+};
 $("readBtn").onclick = async () => {
   const id = tabId, url = pageUrl;
   try {

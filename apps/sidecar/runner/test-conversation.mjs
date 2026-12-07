@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {availableScenes, continuedReply, emailHistory, joinHistory, replyParts} from "../extension/conversation.mjs";
+import {availableScenes, awaitingReply, sameReading, holdReading, continuedReply, emailHistory, joinHistory, replyParts} from "../extension/conversation.mjs";
 
 const catalog = JSON.parse(readFileSync(new URL("../extension/config/conversations.json",import.meta.url)));
 
@@ -65,4 +65,35 @@ test("legacy replies stay intact, and paired parts advance only on observed outg
   const next=continuedReply(start,second,result);
   assert.equal(next.sentParts,1);
   assert.equal(continuedReply(second,[...second,{id:"3",role:"staff",text:"B"}],next).sentParts,2);
+});
+
+test("Desk auto analysis waits for a customer turn even after reopening a replied thread", () => {
+  const inbound = {id:"1",role:"customer",text:"Hello"};
+  const sent = {id:"2",role:"staff",text:"Hi"};
+  for (const thread of ["telegram:demo","email:demo"]) {
+    assert.equal(awaitingReply(thread,[]),false);
+    assert.equal(awaitingReply(thread,[inbound,sent]),false);
+    assert.equal(awaitingReply(thread,[inbound,sent,{...inbound,id:"3"}]),true);
+  }
+  assert.equal(awaitingReply(undefined,[inbound]),true);
+});
+
+test("translation-only updates keep a reading, but new, edited or removed messages change it", () => {
+  const row = {id:"1",role:"customer",text:"Hello"};
+  const reading = {messages:[row],registration:{state:"unverified"}};
+  const withRows = messages => ({...reading,messages});
+  assert.ok(sameReading(reading,withRows([{...row,zh:"你好"}])));
+  for (const rows of [[],[{...row,text:"Edited"}],[row,{...row,id:"2"}]]) {
+    assert.equal(sameReading(reading,withRows(rows)),false);
+  }
+  assert.equal(sameReading(reading,{...reading,registration:{state:"verified"}}),false);
+});
+
+test("incoming updates keep an in-flight, completed or previously staged reading until selected", () => {
+  assert.equal(holdReading({},[{busy:false,result:null}],null),false);
+  for (const card of [{busy:true},{result:{finalZh:"上一句"}},{attempted:true}]) {
+    assert.equal(holdReading({},[{},card],null),true);
+  }
+  assert.equal(holdReading({translating:true},[],null),true);
+  assert.equal(holdReading({},[],{messages:[]}),true);
 });

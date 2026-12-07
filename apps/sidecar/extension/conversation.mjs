@@ -35,6 +35,22 @@ export function pageHistory(ctx) {
   return [ctx.parentText, ctx.text].filter(Boolean).map(text => ({role:"customer", text}));
 }
 
+export function awaitingReply(threadKey, messages) {
+  return !threadKey || messages.at(-1)?.role === "customer";
+}
+
+// History may gain metadata or lose a deleted message while a draft is open.
+export function sameReading(a, b) {
+  const signature = item => JSON.stringify([item.contactName, item.registration,
+    item.messages.map(({zh, ...message}) => message)]);
+  return signature(a) === signature(b);
+}
+
+export function holdReading(reading, cards, pending) {
+  return Boolean(pending || reading.translating ||
+    Array.from(cards).some(card => card.busy || card.result || card.attempted));
+}
+
 export function availableScenes(catalog, adapter) {
   return catalog.filter(s => s.adapter === "any" || s.adapter === adapter || s.adapters?.includes(adapter));
 }
