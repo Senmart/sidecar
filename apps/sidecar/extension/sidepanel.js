@@ -124,13 +124,16 @@ function syncCards() {
     if (!slots.some(slot=>slot.id === id)) {card.el.remove(); cards.delete(id);}
   }
   const scene = currentScene();
+  const sceneKey = scene.library === "example"
+    ? scene.id + "/" + new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Shanghai"}).format(new Date())
+    : scene.id;
   for (const slot of slots) {
     const persona = enabled.find(p=>p.id === slot.personaId) || enabled[0];
     if (!persona) continue;
     const sources = scene.sources?.includes("desk-read-api");
     const messages = !item ? [] : sources ? item.messages : pageHistory(item.context);
     const key = item?.ready && messages.some(m=>m.role === "customer")
-      ? JSON.stringify([slot.id,item.context.threadKey || pageUrl,scene.id,persona.id,persona.profile,persona.replyInstructions || "",
+      ? JSON.stringify([slot.id,item.context.threadKey || pageUrl,sceneKey,persona.id,persona.profile,persona.replyInstructions || "",
         item.contactName || "",settings.provider,settings.model,settings.baseUrl,settings.localBridgeUrl,messageKey(messages)]) : "";
     const old = cards.get(slot.id);
     if (old && old.scene.id === scene.id && old.persona.id === persona.id && old.reading === item && old.key === key) continue;
@@ -621,6 +624,7 @@ chrome.tabs.onActivated.addListener(refresh);
 chrome.tabs.onUpdated.addListener((id,info) => { if (id === tabId && (info.url || info.status === "complete")) refresh(); });
 
 async function init() {
+  cockpit("catalog", {}).catch(()=>{});
   flushEvents(cockpit).catch(()=>{});
   window.addEventListener("online",()=>flushEvents(cockpit).catch(()=>{}));
   setInterval(()=>flushEvents(cockpit).catch(()=>{}),60000);
