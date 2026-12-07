@@ -351,7 +351,19 @@ async function refresh() {
 }
 async function analyze(item, previous, revision, change) {
   item.attempted = true;
-  item.status.textContent = revision ? "正在修订…" : "正在分析…";
+  item.status.textContent = revision ? "正在修订…" : "正在分析… ";
+  let timer;
+  if (!revision) {
+    const started = performance.now();
+    const elapsed = node("span");
+    elapsed.setAttribute("role","timer");
+    elapsed.setAttribute("aria-live","off");
+    item.status.append(elapsed);
+    timer = setInterval(() => {
+      if (!elapsed.isConnected) { clearInterval(timer); return; }
+      elapsed.textContent = String(Math.floor((performance.now() - started) / 1000));
+    },1000);
+  }
   try {
     await flushEvents(cockpit);
     const delivered = revision && item.result ? replyParts(item.result).slice(0,item.result.sentParts || 0) : [];
@@ -429,6 +441,7 @@ async function analyze(item, previous, revision, change) {
       $("cockpitLogin").classList.toggle("hidden",!err.needsLogin);
     }
   } finally {
+    clearInterval(timer);
     if (item.submitRevision) item.submitRevision.disabled = false;
     item.busy = false;
   }
