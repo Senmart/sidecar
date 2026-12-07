@@ -1,29 +1,21 @@
 # Sidecar 孵化期开发记录
 
-这里收录 2026-11-21 至 2026-12-07 的 38 次开发提交和 37 个原标签。归档保留原作者、提交时间与标签时间。
+这里收录 2026-11-21 至 2026-12-07 的 38 次开发提交、两个系列末版快照和 39 个原标签。归档保留原作者、提交时间与标签时间。
 仓库中的历史快照保留经过审查的 Sidecar 源码。
 
-[当前独立版安装包](https://github.com/Senmart/sidecar/releases/tag/v0.1.0-alpha.1) · [查看孵化期源码](https://github.com/Senmart/sidecar/tree/archive/incubation)
+[当前独立版安装包](https://github.com/Senmart/sidecar/releases/tag/v0.4.1) · [查看孵化期源码](https://github.com/Senmart/sidecar/tree/archive/incubation)
 
-## 归档预发布
+## Releases
 
-同一基础版本合并到该组最后一个 Sidecar alpha。发布说明记载原标签时间，GitHub 界面显示补发时间。
+| 版本 | 内容 |
+| --- | --- |
+| [v0.4.1](https://github.com/Senmart/sidecar/releases/tag/v0.4.1) | 新手引导、领域包和 会话适配 |
+| [v0.4.0](https://github.com/Senmart/sidecar/releases/tag/v0.4.0) | 首个独立安装版本 |
+| [v0.3.22-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.22-alpha.0) | 0.3 系列末版 |
+| [v0.2.10-alpha.3](https://github.com/Senmart/sidecar/releases/tag/v0.2.10-alpha.3) | 0.2 系列末版 |
+| [v0.1.3-alpha.1](https://github.com/Senmart/sidecar/releases/tag/v0.1.3-alpha.1) | 0.1 系列末版 |
 
-| 原基础版本 | 原标签日期 | 归档预发布 |
-| --- | --- | --- |
-| v0.3.22 | 2026-12-07 | [v0.3.22-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.22-alpha.0) |
-| v0.3.19 | 2026-12-07 | [v0.3.19-alpha.3](https://github.com/Senmart/sidecar/releases/tag/v0.3.19-alpha.3) |
-| v0.3.18 | 2026-12-07 | [v0.3.18-alpha.13](https://github.com/Senmart/sidecar/releases/tag/v0.3.18-alpha.13) |
-| v0.3.17 | 2026-12-07 | [v0.3.17-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.17-alpha.0) |
-| v0.3.16 | 2026-12-07 | [v0.3.16-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.16-alpha.0) |
-| v0.3.15 | 2026-12-07 | [v0.3.15-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.15-alpha.0) |
-| v0.3.14 | 2026-12-07 | [v0.3.14-alpha.1](https://github.com/Senmart/sidecar/releases/tag/v0.3.14-alpha.1) |
-| v0.3.13 | 2026-12-07 | [v0.3.13-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.13-alpha.0) |
-| v0.3.3 | 2026-12-04 | [v0.3.3-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.3-alpha.0) |
-| v0.3.1 | 2026-12-03 | [v0.3.1-alpha.2](https://github.com/Senmart/sidecar/releases/tag/v0.3.1-alpha.2) |
-| v0.3.0 | 2026-12-03 | [v0.3.0-alpha.2](https://github.com/Senmart/sidecar/releases/tag/v0.3.0-alpha.2) |
-| v0.1.2 | 2026-11-21 | [v0.1.2-alpha.3](https://github.com/Senmart/sidecar/releases/tag/v0.1.2-alpha.3) |
-| v0.1.1 | 2026-11-21 | [v0.1.1-alpha.2](https://github.com/Senmart/sidecar/releases/tag/v0.1.1-alpha.2) |
+孵化期标签保留原时间。0.1 与 0.2 的末版之间，Sidecar 源码与 v0.1.2-alpha.3 相同。
 
 ## 逐次提交
 
@@ -61,6 +53,8 @@
 | 2026-12-03 | [v0.3.0-alpha.2](https://github.com/Senmart/sidecar/tree/v0.3.0-alpha.2) | [chore(cockpit): 补齐模块 README、去除硬编码路径与失效迁移脚本并规范化变更日志](https://github.com/Senmart/sidecar/commits/v0.3.0-alpha.2) |
 | 2026-12-03 | [v0.3.0-alpha.1](https://github.com/Senmart/sidecar/tree/v0.3.0-alpha.1) | [feat(cockpit): 补齐 /api/version 只读接口、左上角版本徽章与旧版静态前端归档索引](https://github.com/Senmart/sidecar/commits/v0.3.0-alpha.1) |
 | 2026-12-03 | [v0.3.0-alpha.0](https://github.com/Senmart/sidecar/tree/v0.3.0-alpha.0) | [refactor(cockpit)!: 架构换代至三层物理边界解耦驾驶舱（端口 8790）](https://github.com/Senmart/sidecar/commits/v0.3.0-alpha.0) |
+| 2026-11-28 | [v0.2.10-alpha.3](https://github.com/Senmart/sidecar/tree/v0.2.10-alpha.3) | 系列末版快照 |
+| 2026-11-23 | [v0.1.3-alpha.1](https://github.com/Senmart/sidecar/tree/v0.1.3-alpha.1) | 系列末版快照 |
 | 2026-11-21 | [v0.1.2-alpha.3](https://github.com/Senmart/sidecar/tree/v0.1.2-alpha.3) | [docs(sidecar): 补齐架构总览、模块目录树与三步快速上手文档](https://github.com/Senmart/sidecar/commits/v0.1.2-alpha.3) |
 | 2026-11-21 | [v0.1.2-alpha.1](https://github.com/Senmart/sidecar/tree/v0.1.2-alpha.1) | [feat(sidecar): 将表达人设整理为单一配置源](https://github.com/Senmart/sidecar/commits/v0.1.2-alpha.1) |
 | 2026-11-21 | [v0.1.2-alpha.0](https://github.com/Senmart/sidecar/tree/v0.1.2-alpha.0) | [feat(sidecar): 上线 ego-lite 自动找线索与受控触达 CLI 运行器](https://github.com/Senmart/sidecar/commits/v0.1.2-alpha.0) |
