@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.2-alpha.1] - 2026-12-07
+
+- 调整公开交流与视角伴读的场景次序及伴读记录处理。
+- 来源为当天留存的扩展快照。
+
 ## [0.4.2-alpha.0] - 2026-12-07
 
 - 人设卡可选择多个领域，新增视角伴读场景及认知卡片入口。

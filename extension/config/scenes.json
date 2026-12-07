@@ -1,19 +1,19 @@
 [
   {
-    "id": "lens",
-    "label": "视角伴读（更新认知）",
-    "mode": "lens",
-    "channel": "lens",
-    "adapter": "web",
-    "instruction": "以该人设的思维方式拆解当前网页或社媒内容，目的是帮用户更新认知、补齐思维方式。thoughtZh 写出该人设的核心判断、底层思维模型与用户可能忽略的盲区或二阶影响；insightZh 用一句高密度中文提炼值得收藏的认知卡片；actionZh 给一个可验证的观察或思考切入点；无需回复时 finalZh 与 targetText 留空。"
-  },
-  {
     "id": "public",
     "label": "公开交流",
     "mode": "reply",
     "channel": "comment",
     "adapter": "web",
     "instruction": "结合帖子与评论内容，判断是否值得回应。无需回复时留空最终话术并给出判断；值得回应时写简短自然、有信息增量的评论。"
+  },
+  {
+    "id": "lens",
+    "label": "视角伴读（更新认知）",
+    "mode": "lens",
+    "channel": "lens",
+    "adapter": "web",
+    "instruction": "以该人设的思维方式拆解当前网页或社媒内容，目的是帮用户更新认知、补齐思维方式。thoughtZh 写出该人设的核心判断、底层思维模型与用户可能忽略的盲区或二阶影响；insightZh 用一句高密度中文提炼值得收藏的认知卡片；actionZh 给一个可验证的观察或思考切入点；无需回复时 finalZh 与 targetText 留空。"
   },
   {
     "id": "private",

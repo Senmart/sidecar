@@ -20,7 +20,7 @@ const QUICK_REVISIONS = [
 ];
 let remoteToken = "";
 let setup;
-let settings, personas, basePersonas = [], baseCatalog = [], catalog = [], calibrationLog;
+let settings, personas, basePersonas = [], localPersonas = [], baseCatalog = [], catalog = [], calibrationLog;
 const domainQuickRevisions = new Map();
 let dwellMs, activeDomain;
 let tabId, pageUrl, hostname, activeAdapter = "web", context, reading;
@@ -156,10 +156,10 @@ function mergeDomainExtensions(domains) {
   catalog = merged;
   if (changed && ready) { bindScene(); syncCards(); }
 }
-function mergeLocalPersonas(localList) {
-  if (!Array.isArray(localList) || !localList.length || !basePersonas.length) return;
+function mergeLocalPersonas(localList = []) {
+  localPersonas = Array.isArray(localList) ? localList : [];
   const byId = new Map(basePersonas.map(p => [p.id, p]));
-  for (const p of localList) {
+  for (const p of localPersonas) {
     if (p?.id && p?.name && typeof p.profile === "string") byId.set(p.id, p);
   }
   const next = [...byId.values()];
@@ -176,10 +176,11 @@ async function localReady() {
     if (res.ok && data.service === "sidecar") {
       const catalog = await bridge("catalog", {});
       status = {...data, domains:catalog.domains, personas:catalog.personas || []};
-      mergeLocalPersonas(catalog.personas);
+      localPersonas = catalog.personas || [];
     }
   } catch { /* A disconnected companion is a supported configuration. */ }
   setup.environment(status, Boolean(remoteToken));
+  mergeLocalPersonas(status ? localPersonas : []);
   mergeDomainExtensions(setup.selectedDomains());
   if (status) await setup.reconcile();
   setBridgeStatus(status?.codex ? "本机 Codex CLI 可用" : "本机伴侣或 CLI 未就绪，可使用远端兜底");
@@ -193,14 +194,12 @@ async function generate(payload, config) {
     ? payload.domains
     : (payload.domain && payload.domain !== "general" ? [payload.domain] : []);
   if (domainIds.length) {
-    try {
-      const query = payload.messages?.findLast(m=>m.role === "customer")?.text || "";
-      payload.domainReference = await bridge("reference", {
-        domains: domainIds,
-        filesByDomain: payload.domainFilesByDomain || {[domainIds[0]]: payload.domainFiles || []},
-        query,
-      });
-    } catch { /* Remote API can proceed without local companion. */ }
+    const query = payload.messages?.findLast(m=>m.role === "customer")?.text || "";
+    payload.domainReference = await bridge("reference", {
+      domains: domainIds,
+      filesByDomain: payload.domainFilesByDomain || {[domainIds[0]]: payload.domainFiles || []},
+      query,
+    });
   }
   const res = await chrome.runtime.sendMessage({type:"REMOTE_ANALYZE", payload:{conversation:payload,
     settings:{remoteToken, fallbackProvider:config.fallbackProvider, remoteModel:config.remoteModel, baseUrl:config.baseUrl}}});
@@ -593,7 +592,7 @@ async function analyze({key, card:item, previous, revision, change, providerSett
     const pending = revision && item.result ? replyParts(item.result).slice(delivered.length) : [];
     const history = item.deliveryReading?.messages || item.messages;
     const cardDomains = item.domains || [];
-    const primaryDomain = cardDomains[0] || item.scene.domain || "general";
+    const primaryDomain = cardDomains[0] || "general";
     const payload = {messages:history.map(({zh,...message}) => message), persona:item.persona,
       mode:item.scene.mode || "reply",
       domain:primaryDomain,
@@ -695,8 +694,9 @@ async function deliver(item,result,copy,index = 0,btn = null) {
   } catch (err) { if (isCurrent(item)) item.status.textContent = err.message; }
 }
 async function saveInsight(item, r, btn) {
+  btn.disabled = true;
   const record = {
-    id: crypto.randomUUID(),
+    id: r.history?.versionId || crypto.randomUUID(),
     at: new Date().toISOString(),
     persona: item.persona.name,
     domains: item.domains || [],
@@ -712,11 +712,18 @@ async function saveInsight(item, r, btn) {
     flashButton(btn, "已记入认知库 ✓");
     item.status.textContent = "已记入认知库";
   } catch {
-    const stored = await chrome.storage.local.get("savedInsights");
-    const list = [record, ...(stored.savedInsights || [])].slice(0, 200);
-    await chrome.storage.local.set({savedInsights: list});
-    flashButton(btn, "已暂存本地 ✓");
-    item.status.textContent = "本机伴侣未连，已暂存扩展";
+    try {
+      await navigator.locks.request("sidecar-save-insight",async () => {
+        const stored = await chrome.storage.local.get("savedInsights");
+        const list = [record, ...(stored.savedInsights || []).filter(row=>row.id !== record.id)];
+        await chrome.storage.local.set({savedInsights:list});
+      });
+      flashButton(btn, "已暂存本地 ✓");
+      item.status.textContent = "已保存到扩展本地";
+    } catch {
+      btn.disabled = false;
+      item.status.textContent = "保存失败，请重试";
+    }
   }
 }
 function render(item,r) {
@@ -806,7 +813,7 @@ function render(item,r) {
     };
     const chips = node("div","","quick-chips");
     const activeDomainRevisions = (item.domains || []).flatMap(d => domainQuickRevisions.get(d) || []);
-    const revisions = [...QUICK_REVISIONS, ...(activeDomainRevisions.length ? activeDomainRevisions : (domainQuickRevisions.get(item.scene.domain) || []))];
+    const revisions = [...QUICK_REVISIONS, ...activeDomainRevisions];
     const quickBtns = revisions.map(([label,prompt]) => {
       const btn = action(label,()=>submitRevision(prompt),"quick-chip");
       chips.append(btn);
@@ -881,7 +888,7 @@ function syncSettings() {
   $("tier").value = settings.tier;
   $("dwellSecInput").value = dwellMs / 1000;
   $("whitelistInput").value = settings.whitelist.join("\n");
-  $("personasJsonInput").value = JSON.stringify(personas,null,2);
+  $("personasJsonInput").value = JSON.stringify(basePersonas,null,2);
   syncDelayPresets();
   providerFields();
 }
@@ -985,11 +992,12 @@ $("saveConfigBtn").onclick = async () => {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(localModel)) throw new Error("请检查本机模型名称。");
     remoteToken = $("apiKeyInput").value.trim();
     localStorage.setItem("sidecar-remote-key",remoteToken);
-    personas = parsed;
+    basePersonas = parsed;
+    mergeLocalPersonas(localPersonas);
     Object.assign(settings,{fallbackProvider:$("providerSelect").value,
       baseUrl,remoteModel:$("modelInput").value.trim(), localModel,reasoning:$("reasoning").value,tier:$("tier").value,
       whitelist:$("whitelistInput").value.split("\n").map(x=>x.trim()).filter(Boolean)});
-    await chrome.storage.local.set({settings,personas}); syncSettings(); reset(); await refresh();
+    await chrome.storage.local.set({settings,personas:basePersonas}); syncSettings(); reset(); await refresh();
     $("configMsg").textContent = "设置已保存。";
   } catch(err) { $("configMsg").textContent = err.message; }
 };
@@ -1030,7 +1038,10 @@ async function init() {
   dwellMs = stored.dwellMs ?? settings.dwellMs;
 
   const load = file => fetch(chrome.runtime.getURL("config/" + file + ".json")).then(r=>r.json());
-  basePersonas = stored.personas || await load("personas");
+  const bundledPersonas = await load("personas");
+  basePersonas = stored.personas?.map(saved => ({
+    ...bundledPersonas.find(persona => persona.id === saved.id), ...saved
+  })) || bundledPersonas;
   personas = [...basePersonas];
   if (!settings.slots?.length) {
     const ids = settings.personaIds?.length ? settings.personaIds : [settings.personaId || "rational"];
@@ -1042,8 +1053,8 @@ async function init() {
   baseCatalog = await load("scenes");
   catalog = [...baseCatalog];
   calibrationLog = stored.calibrationLog || [];
-  setup = setupGuide({settings, defaultSites:defaults.whitelist, getPersonas:()=>personas,
-    setPersonas:list=>{personas=list;}, check:localReady, navigate,
+  setup = setupGuide({settings, defaultSites:defaults.whitelist, getPersonas:()=>basePersonas,
+    setPersonas:list=>{basePersonas=list; mergeLocalPersonas(localPersonas);}, check:localReady, navigate,
     getRemoteConfig:()=>({provider:settings.fallbackProvider, key:remoteToken, baseUrl:settings.baseUrl, model:settings.remoteModel}),
     saveRemoteConfig:async ({provider, key, baseUrl, model})=>{
       const nextBase = baseUrl || defaults.baseUrl;
