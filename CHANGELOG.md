@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.1.0-alpha.0] - 2026-12-07
+## [0.4.0] - 2026-12-07
 
 ### Added
 - **独立仓库初始化**：将 Sidecar 从个人执行系统 `原项目` 中正式拆出为独立可分发、可开源仓库，剥离个人隐私人设与私有业务数据，内置 3 个中性通用默认人设与 3 类通用沟通场景（公开交流 / 私聊 IM / 邮件沟通）。

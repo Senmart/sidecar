@@ -2,7 +2,7 @@
 
 Chrome 侧栏里的双语表达助手。选一段网页内容，按评论、私聊或邮件场景生成草稿，核对中文含义和目标语言，再复制或填入网页。可以要求「更短」「去追问」，也可以直接写修改意见。
 
-[下载独立版](https://github.com/Senmart/sidecar/releases) · [开发历史](docs/history.md) · [版本日志](CHANGELOG.md) · [MIT 许可](LICENSE)
+[下载独立版](https://github.com/Senmart/sidecar/releases/tag/v0.4.0) · [开发历史](docs/history.md) · [版本日志](CHANGELOG.md) · [MIT 许可](LICENSE)
 
 <img src="docs/sidebar.png" width="280" alt="Sidecar 在窄侧栏显示示例回复、填入按钮和快捷修订操作">
 
