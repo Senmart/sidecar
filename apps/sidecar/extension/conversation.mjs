@@ -16,6 +16,6 @@ export function pageHistory(ctx) {
   return [ctx.parentText, ctx.text].filter(Boolean).map(text => ({role:"customer", text}));
 }
 
-export function availableScenes(catalog, adapter, persona) {
-  return catalog.filter(s => (s.adapter === "any" || s.adapter === adapter) && (!s.persona || s.persona === persona));
+export function availableScenes(catalog, adapter) {
+  return catalog.filter(s => s.adapter === "any" || s.adapter === adapter);
 }

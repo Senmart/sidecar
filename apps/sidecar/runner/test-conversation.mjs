@@ -5,10 +5,11 @@ import {availableScenes, joinHistory} from "../extension/conversation.mjs";
 
 const catalog = JSON.parse(readFileSync(new URL("../extension/config/conversations.json",import.meta.url)));
 
-test("Example sources belong to one persona in the Telegram scene", () => {
-  assert.equal(availableScenes(catalog,"web","me").some(s=>s.library),false);
-  assert.equal(availableScenes(catalog,"desk-tg","elon").some(s=>s.library),false);
-  assert.equal(availableScenes(catalog,"desk-tg","me").find(s=>s.library)?.id,"example-tg");
+test("top-level Telegram scene shares context and keeps the sales library scoped", () => {
+  assert.deepEqual(availableScenes(catalog,"web").map(s=>s.id),["public","private"]);
+  const scenes = availableScenes(catalog,"desk-tg");
+  assert.deepEqual(scenes.map(s=>s.id),["private","example-tg"]);
+  assert.equal(scenes[1].libraryPersona,"me");
 });
 
 test("matching history adds older messages and translation without replacing current page", () => {

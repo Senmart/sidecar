@@ -56,9 +56,6 @@ details, #deskSettings p { color:var(--secondary); font-size:13px; }
 summary { cursor:pointer; }
 #deskSettings p { margin:8px 0; }
 a { color:LinkText; }
-.dock-nav { display:flex; align-items:center; gap:5px; margin-bottom:10px; }
-.dock-nav nav { flex:1; margin:0; }
-#closeDock { border:0; background:transparent; color:var(--secondary); font-size:20px; line-height:1; padding:4px; }
 .analysis-controls { margin:12px 0 9px; }
 .scene-choice { display:flex; align-items:center; gap:6px; color:var(--secondary); font-size:12px; margin-top:6px; }
 .scene-choice select { width:auto; max-width:80%; }
@@ -75,3 +72,6 @@ a { color:LinkText; }
 @media (max-width: 279px) {
   .calib-row { justify-content:flex-start; }
 }
+
+.top-scene { margin: 0 0 12px; }
+.top-scene select { flex:1; max-width:none; }

@@ -1,8 +1,5 @@
-import {dockKey, handleDockRequest, toggleDock} from "./dock-host.mjs";
-
-chrome.action.onClicked.addListener(toggleDock);
-chrome.tabs.onRemoved.addListener(id=>chrome.storage.session.remove(dockKey(id)));
-chrome.runtime.onMessage.addListener(handleDockRequest);
+chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true})
+  .catch(err => console.error("打开 Sidecar 侧栏失败", err.message));
 
 function buildPersonaPrompt(conversation) {
   return [

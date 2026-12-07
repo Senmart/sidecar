@@ -7,7 +7,6 @@ const defaults = {
   whitelist:["xiaohongshu.com","bilibili.com","x.com","twitter.com"]
 };
 let settings, personas, catalog, calibrationLog;
-const hostTabId = Number(document.documentElement.dataset.hostTab) || null;
 let tabId, pageUrl, hostname, activeAdapter = "web", context, reading;
 const cards = new Map();
 const queue = [];
@@ -38,10 +37,14 @@ function option(select, values, selected) {
   select.replaceChildren(...values.map(([id, label]) => new Option(label, id)));
   if (values.some(([id]) => id === selected)) select.value = selected;
 }
-function sceneFor(persona, slot) {
-  const list = availableScenes(catalog,activeAdapter,persona.id);
-  const pref = slot.scenes?.[activeAdapter] || settings.sceneChoices?.[activeAdapter + "/" + persona.id];
-  return list.find(s=>s.id === pref) || list.find(s=>s.adapter === activeAdapter) || list[0];
+function bindScene() {
+  const list = availableScenes(catalog,activeAdapter);
+  const preference = settings.activeScenes[activeAdapter];
+  const scene = list.find(s=>s.id === preference) || list.find(s=>s.adapter === activeAdapter) || list[0];
+  option($("sceneSelect"),list.map(s=>[s.id,s.label]),scene.id);
+}
+function currentScene() {
+  return catalog.find(s=>s.id === $("sceneSelect").value);
 }
 function isCurrent(card) {
   return cards.get(card.slot.id) === card && reading === card.reading;
@@ -92,10 +95,10 @@ function syncCards() {
   for (const [id,card] of cards) {
     if (!slots.some(slot=>slot.id === id)) {card.el.remove(); cards.delete(id);}
   }
+  const scene = currentScene();
   for (const slot of slots) {
     const persona = enabled.find(p=>p.id === slot.personaId) || enabled[0];
     if (!persona) continue;
-    const scene = sceneFor(persona,slot);
     const sources = scene.sources?.includes("desk-read-api");
     const messages = !item ? [] : sources ? item.messages : pageHistory(item.context);
     const key = item?.ready && messages.some(m=>m.role === "customer")
@@ -111,7 +114,7 @@ function syncCards() {
     who.setAttribute("aria-label","选择人设");
     option(who,enabled.map(p=>[p.id,p.name]),persona.id);
     who.onchange = () => {
-      slot.personaId = who.value; slot.scenes = {};
+      slot.personaId = who.value;
       chrome.storage.local.set({settings}); syncCards(); scheduleAI();
     };
     head.append(who);
@@ -123,18 +126,10 @@ function syncCards() {
       remove.setAttribute("aria-label","移除这张人设卡");
       head.append(remove);
     }
-    const select = node("select");
-    select.setAttribute("aria-label",persona.name + "的场景");
-    option(select,availableScenes(catalog,activeAdapter,persona.id).map(s=>[s.id,s.label]),scene.id);
-    select.onchange = () => {
-      slot.scenes = {...slot.scenes,[activeAdapter]:select.value};
-      chrome.storage.local.set({settings}); syncCards(); scheduleAI();
-    };
-    const sceneRow = node("label","场景","scene-choice"); sceneRow.append(select);
     card.body = node("div");
     card.status = node("div",key ? "待分析" : "等待读取消息","role-status");
     card.status.setAttribute("role","status");
-    card.el.append(head,sceneRow,card.status,card.body);
+    card.el.append(head,card.status,card.body);
     cards.set(slot.id,card);
     if (old) old.el.replaceWith(card.el);
     else $("reactionsContainer").append(card.el);
@@ -149,9 +144,28 @@ function syncCards() {
 }
 function scheduleAI() {
   clearTimeout(autoTimer);
-  if (settings.autoAnalyze) autoTimer = setTimeout(()=>{
-    if (settings.autoAnalyze) enqueueMissing(true);
-  },Math.max(600,Number(settings.dwellMs)||3000));
+  const now = Date.now();
+  let nextTick = Infinity;
+  for (const card of cards.values()) {
+    if (!settings.autoAnalyze || !card.key || card.busy || card.attempted || card.result) {
+      if (card.autoAt) {
+        card.autoAt = 0;
+        if (!card.busy && !card.attempted && !card.result) card.status.textContent = "待分析";
+      }
+      continue;
+    }
+    card.autoAt ||= now + 3000;
+    const remaining = card.autoAt - now;
+    if (remaining <= 0) {
+      card.autoAt = 0;
+      enqueue(card,"","",true);
+    } else {
+      const seconds = Math.ceil(remaining / 1000);
+      card.status.textContent = seconds + " 秒后自动分析";
+      nextTick = Math.min(nextTick, remaining - (seconds - 1) * 1000);
+    }
+  }
+  if (Number.isFinite(nextTick)) autoTimer = setTimeout(scheduleAI,nextTick);
 }
 function enqueueMissing(automatic) {
   const all = [...cards.values()].filter(c=>c.key && !c.busy);
@@ -161,6 +175,7 @@ function enqueueMissing(automatic) {
 }
 function enqueue(card, previous, revision, automatic = false) {
   if (!isCurrent(card) || card.busy || !card.key) return;
+  card.autoAt = 0;
   card.busy = true;
   card.status.textContent = "等待分析…";
   queue.push({card,previous,revision,automatic});
@@ -195,7 +210,7 @@ async function accept(ctx, force = false) {
   // Already-open tabs may still run the previous content script until their next reload.
   const route = pageUrl?.match(/^https:\/\/desk\.example\/telegram\/([^/?#]+)/);
   const threadKey = route && decodeURIComponent(route[1]);
-  if (threadKey && (!ctx.threadKey || ctx.threadKey === threadKey)) {
+  if (currentScene().sources?.includes("desk-read-api") && threadKey && (!ctx.threadKey || ctx.threadKey === threadKey)) {
     ctx.threadKey = threadKey;
     try {
       const data = await cockpit("context",{threadKey:ctx.threadKey});
@@ -224,7 +239,6 @@ async function refresh() {
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
   if (seq !== tabSequence) return;
   const changed = tabId !== tab?.id || pageUrl !== tab?.url;
-  if (hostTabId && tab?.id !== hostTabId) { reset(); tabId = null; pageUrl = ""; return; }
   tabId = tab?.id; pageUrl = tab?.url;
   if (changed) { reset(); hostname = ""; }
   $("addWhitelistBtn").classList.add("hidden");
@@ -238,6 +252,7 @@ async function refresh() {
     hostname = status.hostname;
     const desk = new URL(pageUrl).origin === "https://desk.example";
     activeAdapter = desk ? "desk-tg" : "web";
+    bindScene();
 
     $("sitePill").className = "pill " + (status.isWhitelisted ? "ok" : "muted");
     $("sitePill").textContent = desk ? "Example Desk" : hostname;
@@ -372,8 +387,8 @@ function syncSettings() {
 }
 $("autoSenseToggle").onchange = async e => {
   settings.autoAnalyze = e.target.checked;
-  await chrome.storage.local.set({settings});
   scheduleAI();
+  await chrome.storage.local.set({settings});
 };
 $("addPersonaBtn").onclick = () => {
   const enabled = personas.filter(p=>p.enabled !== false);
@@ -383,10 +398,12 @@ $("addPersonaBtn").onclick = () => {
   chrome.storage.local.set({settings}); syncCards(); scheduleAI();
   $("reactionsContainer").lastElementChild?.querySelector("select")?.focus();
 };
-if (hostTabId) {
-  $("closeDock").classList.remove("hidden");
-  $("closeDock").onclick = () => chrome.runtime.sendMessage({type:"CLOSE_PAGE_DOCK"});
-}
+$("sceneSelect").onchange = () => {
+  settings.activeScenes = {...settings.activeScenes,[activeAdapter]:$("sceneSelect").value};
+  chrome.storage.local.set({settings});
+  if (context) accept(context,true);
+  else syncCards();
+};
 $("scanNowBtn").onclick = () => enqueueMissing(false);
 $("readBtn").onclick = async () => {
   const id = tabId, url = pageUrl;
@@ -458,8 +475,16 @@ async function init() {
     const ids = settings.personaIds?.length ? settings.personaIds : [settings.personaId || "me"];
     settings.slots = ids.map((personaId,i)=>({id:"slot-"+i,personaId}));
   }
+  if (!settings.activeScenes) {
+    const first = settings.slots[0];
+    settings.activeScenes = {};
+    for (const adapter of ["web","desk-tg"]) {
+      const previous = first.scenes?.[adapter] || settings.sceneChoices?.[adapter + "/" + first.personaId];
+      if (previous) settings.activeScenes[adapter] = previous;
+    }
+  }
   catalog = await load("conversations");
   calibrationLog = stored.calibrationLog || [];
-  syncSettings(); ready = true; syncCards(); await refresh();
+  syncSettings(); bindScene(); ready = true; syncCards(); await refresh();
 }
 init().catch(err=>banner(err.message,true));

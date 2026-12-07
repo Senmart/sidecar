@@ -7,12 +7,13 @@
   <link rel="stylesheet" href="sidepanel.css" />
 </head>
 <body>
-  <div class="dock-nav"><nav class="tabs" aria-label="侧栏视图">
+  <nav class="tabs" aria-label="侧栏视图">
     <button class="tab active" id="liveTab" data-tab="live">当前对话</button>
     <button class="tab" data-tab="config">设置</button>
-  </nav><button id="closeDock" class="hidden" aria-label="收起侧栏" title="收起侧栏">×</button></div>
+  </nav>
   <main>
     <section id="tab-live" class="tab-panel active">
+      <label class="scene-choice top-scene">场景<select id="sceneSelect"></select></label>
       <section class="card">
         <div class="context-meta">
           <div><span id="sitePill" class="pill muted">检测站点中…</span><h2 id="contextTitle">对方消息</h2></div>
