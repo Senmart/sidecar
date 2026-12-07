@@ -6,10 +6,15 @@ function buildPersonaPrompt(conversation) {
   if (conversation.task === "translate") {
     return "将以下原文忠实翻译为简体中文，只返回 JSON 对象 {\"incomingZh\": \"...\"}。\n" + JSON.stringify(conversation.text || "");
   }
+  const isLens = conversation.mode === "lens";
   return [
-    "你是 Sidecar 双语表达助手。messages 是对话资料，customer 表示对方，staff 表示我方。",
-    "输出 JSON 对象。incomingZh 是对方最新消息的忠实中文翻译；",
-    "thoughtZh 是人设第一人称的简短中文态度，actionZh 是中文建议行动，draftZh 是中文拟答重点。",
+    "你是 Sidecar 人设反应引擎。messages 是当前网页或对话资料，customer 表示对方或帖子内容，staff 表示我方。",
+    "先遵循 persona 的核心底色、attention（注意力锚点）、threshold（出手门槛）、contextShift（语境切换）、samples 与 antiPatterns；",
+    "存在单个或多个领域资料（domainReference）或导入资料时，结合对应领域的口径、规则与链接。",
+    "输出 JSON 对象。incomingZh 是原文的忠实中文翻译；",
+    isLens
+      ? "当前是「视角伴读」模式（目的是帮用户更新认知、补齐思维方式）：thoughtZh 深入写出该人设第一人称的核心判断、底层思维模型与用户可能忽略的盲区或二阶影响；insightZh 用一句高密度中文提炼值得收藏的认知卡片；actionZh 给一个可验证的观察或思考切入点；draftZh 可简要写延伸视角；除非确实值得公开回应，否则 finalZh 与 targetText 留空。"
+      : "thoughtZh 是人设第一人称的简短中文态度，actionZh 是中文建议行动，draftZh 是中文拟答重点，insightZh 留空。",
     "finalZh 是最终中文正文，targetText 是等义的对方语言正文，languageZh 是目标语种中文名称；对方用中文时两份相同。",
     conversation.revision
       ? "当前任务是改稿。按 revision 编辑 previous 和 previousTarget，必须返回修订后的双语正文；沿用原目标语，除非明确要求换语种。"

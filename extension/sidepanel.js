@@ -20,7 +20,7 @@ const QUICK_REVISIONS = [
 ];
 let remoteToken = "";
 let setup;
-let settings, personas, baseCatalog = [], catalog = [], calibrationLog;
+let settings, personas, basePersonas = [], baseCatalog = [], catalog = [], calibrationLog;
 const domainQuickRevisions = new Map();
 let dwellMs, activeDomain;
 let tabId, pageUrl, hostname, activeAdapter = "web", context, reading;
@@ -156,6 +156,18 @@ function mergeDomainExtensions(domains) {
   catalog = merged;
   if (changed && ready) { bindScene(); syncCards(); }
 }
+function mergeLocalPersonas(localList) {
+  if (!Array.isArray(localList) || !localList.length || !basePersonas.length) return;
+  const byId = new Map(basePersonas.map(p => [p.id, p]));
+  for (const p of localList) {
+    if (p?.id && p?.name && typeof p.profile === "string") byId.set(p.id, p);
+  }
+  const next = [...byId.values()];
+  if (JSON.stringify(next) !== JSON.stringify(personas)) {
+    personas = next;
+    if (ready) { syncSettings(); syncCards(); }
+  }
+}
 async function localReady() {
   let status;
   try {
@@ -163,7 +175,8 @@ async function localReady() {
     const data = await res.json();
     if (res.ok && data.service === "sidecar") {
       const catalog = await bridge("catalog", {});
-      status = {...data, domains:catalog.domains};
+      status = {...data, domains:catalog.domains, personas:catalog.personas || []};
+      mergeLocalPersonas(catalog.personas);
     }
   } catch { /* A disconnected companion is a supported configuration. */ }
   setup.environment(status, Boolean(remoteToken));
@@ -176,10 +189,18 @@ async function generate(payload, config) {
   if (await localReady()) {
     return bridge("reply", {conversation:payload, model:config.localModel, reasoning:config.reasoning, tier:config.tier});
   }
-  if (payload.domain && payload.domain !== "general") {
-    const reference = await bridge("reference", {domain:payload.domain, files:payload.domainFiles,
-      query:payload.messages?.findLast(m=>m.role === "customer")?.text || ""});
-    payload.domainReference = reference;
+  const domainIds = Array.isArray(payload.domains) && payload.domains.length
+    ? payload.domains
+    : (payload.domain && payload.domain !== "general" ? [payload.domain] : []);
+  if (domainIds.length) {
+    try {
+      const query = payload.messages?.findLast(m=>m.role === "customer")?.text || "";
+      payload.domainReference = await bridge("reference", {
+        domains: domainIds,
+        filesByDomain: payload.domainFilesByDomain || {[domainIds[0]]: payload.domainFiles || []},
+        query,
+      });
+    } catch { /* Remote API can proceed without local companion. */ }
   }
   const res = await chrome.runtime.sendMessage({type:"REMOTE_ANALYZE", payload:{conversation:payload,
     settings:{remoteToken, fallbackProvider:config.fallbackProvider, remoteModel:config.remoteModel, baseUrl:config.baseUrl}}});
@@ -232,15 +253,25 @@ function updateControls() {
   button.textContent = available.some(c=>c.restored) && available.every(c=>c.result)
     ? "重新分析" : "分析当前对话";
 }
-function cardKey(slot, item, scene, persona, messages) {
+function effectiveDomains(slot, persona, scene) {
+  const enabledDomains = setup?.selectedDomains?.() || [];
+  const valid = new Set(enabledDomains.map(d => d.id));
+  if (Array.isArray(slot.domains)) {
+    return slot.domains.filter(id => valid.has(id));
+  }
+  const defaultsForCard = [scene?.domain, ...(Array.isArray(persona?.domains) ? persona.domains : [])];
+  return [...new Set(defaultsForCard.filter(id => id && valid.has(id)))];
+}
+function cardKey(slot, item, scene, persona, messages, cardDomains = []) {
   if (!item?.ready || !messages.some(m => m.role === "customer")) return "";
-  return JSON.stringify([slot.id, item.url, item.context.hash, scene, persona, setup.revision, settings.localModel,
+  return JSON.stringify([slot.id, item.url, item.context.hash, scene, persona, cardDomains, setup.revision, settings.localModel,
     settings.reasoning, settings.tier, settings.fallbackProvider, settings.remoteModel, settings.baseUrl, messageKey(messages)]);
 }
 function syncCards(manualAnalyze = false) {
   const slots = settings.slots;
   const item = reading;
   const enabled = personas.filter(p=>p.enabled !== false);
+  const enabledDomains = setup?.selectedDomains?.() || [];
   for (const [id,card] of cards) {
     if (!slots.some(slot=>slot.id === id)) {card.el.remove(); cards.delete(id);}
   }
@@ -249,9 +280,11 @@ function syncCards(manualAnalyze = false) {
     const persona = enabled.find(p=>p.id === slot.personaId) || enabled[0];
     if (!persona) continue;
     const messages = item?.messages || [];
-    const key = cardKey(slot,item,scene,persona,messages);
+    const cardDomains = effectiveDomains(slot, persona, scene);
+    const key = cardKey(slot,item,scene,persona,messages,cardDomains);
     const old = cards.get(slot.id);
-    if (old && old.scene.id === scene.id && old.persona.id === persona.id && old.reading === item && old.key === key) continue;
+    if (old && old.scene.id === scene.id && old.persona.id === persona.id && old.reading === item && old.key === key &&
+        JSON.stringify(old.domains || []) === JSON.stringify(cardDomains)) continue;
     const active = activeJobs.get(key);
     if (active) {
       active.key = key;
@@ -263,7 +296,7 @@ function syncCards(manualAnalyze = false) {
       else $("reactionsContainer").append(active.el);
       continue;
     }
-    const card = {slot,reading:item,context:item?.context,persona,scene,messages,key,attempted:false,
+    const card = {slot,reading:item,context:item?.context,persona,scene,domains:cardDomains,messages,key,attempted:false,
       contactName:item?.contactName || "", result:null, loadingCache:!!key};
     card.el = node("section","","persona-card");
     card.el.dataset.persona = persona.id;
@@ -273,6 +306,7 @@ function syncCards(manualAnalyze = false) {
     option(who,enabled.map(p=>[p.id,p.name]),persona.id);
     who.onchange = () => {
       slot.personaId = who.value;
+      delete slot.domains;
       chrome.storage.local.set({settings}); syncCards(); scheduleAI();
     };
     const right = node("div","","persona-head-right");
@@ -290,7 +324,31 @@ function syncCards(manualAnalyze = false) {
     }
     head.append(who,right);
     card.body = node("div","","persona-body");
-    card.el.append(head,card.body);
+    card.el.append(head);
+    if (enabledDomains.length) {
+      const pills = node("div","","domain-pills");
+      pills.setAttribute("aria-label","该人设挂接的领域知识");
+      const generalBtn = action("通用", () => {
+        slot.domains = [];
+        chrome.storage.local.set({settings}); syncCards(); scheduleAI();
+      }, "domain-pill" + (cardDomains.length === 0 ? " active" : ""));
+      generalBtn.title = "不挂接特定业务领域，仅用通用知识";
+      pills.append(generalBtn);
+      for (const dom of enabledDomains) {
+        const on = cardDomains.includes(dom.id);
+        const btn = action(dom.label, () => {
+          const next = new Set(cardDomains);
+          if (on) next.delete(dom.id);
+          else next.add(dom.id);
+          slot.domains = [...next];
+          chrome.storage.local.set({settings}); syncCards(); scheduleAI();
+        }, "domain-pill" + (on ? " active" : ""));
+        btn.title = on ? `点击取消挂接 ${dom.label}` : `点击为该人设挂接 ${dom.label}（可多选）`;
+        pills.append(btn);
+      }
+      card.el.append(pills);
+    }
+    card.el.append(card.body);
     cards.set(slot.id,card);
     if (old) old.el.replaceWith(card.el);
     else $("reactionsContainer").append(card.el);
@@ -410,7 +468,7 @@ function stageReading(item) {
     card.result = result;
     card.status.textContent = result.sentParts < replyParts(result).length ? "可继续使用下一条" : "本组话术已发出";
     render(card,result);
-    const identity = cardKey(card.slot,item,card.scene,card.persona,item.messages);
+    const identity = cardKey(card.slot,item,card.scene,card.persona,item.messages,card.domains || []);
     card.deliveryKey = identity;
     resultKey(identity).then(key=>{
       if (isCurrent(card) && card.result === result) card.cacheKey = key;
@@ -534,12 +592,17 @@ async function analyze({key, card:item, previous, revision, change, providerSett
     const delivered = revision && item.result ? replyParts(item.result).slice(0,item.result.sentParts || 0) : [];
     const pending = revision && item.result ? replyParts(item.result).slice(delivered.length) : [];
     const history = item.deliveryReading?.messages || item.messages;
+    const cardDomains = item.domains || [];
+    const primaryDomain = cardDomains[0] || item.scene.domain || "general";
     const payload = {messages:history.map(({zh,...message}) => message), persona:item.persona,
-      domain:item.scene.domain || "general",
+      mode:item.scene.mode || "reply",
+      domain:primaryDomain,
+      domains:cardDomains,
       scene:item.scene.id, thread:threadOf(item), previous, revision, previousTarget:pending.map(p=>p.target).join("\n\n"),
       previousLanguage:revision ? item.result?.languageZh || "" : "", contactName:item.contactName || "",
       incomingZh:history.findLast(row=>row.role === "customer")?.zh || ""};
-    payload.domainFiles = setup.files(item.scene.domain);
+    payload.domainFiles = setup.files(primaryDomain);
+    payload.domainFilesByDomain = Object.fromEntries(cardDomains.map(d => [d, setup.files(d)]));
     payload.importedKnowledge = setup.knowledge();
     payload.channel = item.scene.channel;
     payload.instruction = item.scene.instruction;
@@ -631,12 +694,78 @@ async function deliver(item,result,copy,index = 0,btn = null) {
     }
   } catch (err) { if (isCurrent(item)) item.status.textContent = err.message; }
 }
+async function saveInsight(item, r, btn) {
+  const record = {
+    id: crypto.randomUUID(),
+    at: new Date().toISOString(),
+    persona: item.persona.name,
+    domains: item.domains || [],
+    sourceUrl: item.reading?.url || pageUrl || "",
+    sourceTitle: item.context?.title || "",
+    excerpt: r.incomingZh || "",
+    thought: r.thoughtZh || "",
+    insight: r.insightZh || r.thoughtZh || "",
+    action: r.actionZh || "",
+  };
+  try {
+    await bridge("insight", record);
+    flashButton(btn, "已记入认知库 ✓");
+    item.status.textContent = "已记入认知库";
+  } catch {
+    const stored = await chrome.storage.local.get("savedInsights");
+    const list = [record, ...(stored.savedInsights || [])].slice(0, 200);
+    await chrome.storage.local.set({savedInsights: list});
+    flashButton(btn, "已暂存本地 ✓");
+    item.status.textContent = "本机伴侣未连，已暂存扩展";
+  }
+}
 function render(item,r) {
   const card = item.body;
   card.replaceChildren();
   const parts = replyParts(r);
   const sent = r.sentParts || 0;
   const multiple = parts.length > 1;
+  const isLens = item.scene.mode === "lens";
+
+  if (isLens) {
+    const zone = node("div","","lens-zone");
+    if (r.thoughtZh) zone.append(node("p",r.thoughtZh,"lens-thought"));
+    if (r.insightZh) {
+      const box = node("div","","lens-insight");
+      box.append(node("div","认知卡片","lens-insight-label"),node("p",r.insightZh));
+      zone.append(box);
+    }
+    if (r.actionZh) zone.append(node("p","切入点 · " + r.actionZh,"lens-action"));
+    const actions = node("div","","draft-actions");
+    const saveBtn = action("记入认知库",()=>saveInsight(item,r,saveBtn),"btn-pill btn-primary-xs");
+    actions.append(saveBtn);
+    zone.append(actions);
+    card.append(zone);
+
+    if (parts.length) {
+      const opt = node("details","","target-details");
+      opt.append(node("summary","可选回应"));
+      opt.append(node("p",parts[0].zh));
+      const row = node("div","","draft-actions");
+      const copyBtn = action("复制",()=>deliver(item,r,true,0,copyBtn),"btn-pill");
+      const fillBtn = action("填入回复框",()=>deliver(item,r,false,0,fillBtn),"btn-pill");
+      row.append(copyBtn,fillBtn);
+      opt.append(row);
+      card.append(opt);
+    }
+    const feedback = node("div","","calib-row");
+    for (const [label,verdict] of [["像","good"],["偏离","off"]]) {
+      const btn = action(label,async ()=>{
+        calibrationLog.unshift({persona:item.persona.name,verdict,context:r.incomingZh,timestamp:new Date().toISOString(),
+          reaction:{thought:r.thoughtZh,insight:r.insightZh,action:r.actionZh,willReply:!!r.finalZh,reply:r.finalZh}});
+        calibrationLog = calibrationLog.slice(0,200);
+        await chrome.storage.local.set({calibrationLog}); btn.disabled = true;
+      },"btn-chip");
+      feedback.append(btn);
+    }
+    card.append(feedback);
+    return;
+  }
 
   if (parts.length) {
     const zone = node("div","","draft-zone");
@@ -676,7 +805,8 @@ function render(item,r) {
       enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
     };
     const chips = node("div","","quick-chips");
-    const revisions = [...QUICK_REVISIONS, ...(domainQuickRevisions.get(item.scene.domain) || [])];
+    const activeDomainRevisions = (item.domains || []).flatMap(d => domainQuickRevisions.get(d) || []);
+    const revisions = [...QUICK_REVISIONS, ...(activeDomainRevisions.length ? activeDomainRevisions : (domainQuickRevisions.get(item.scene.domain) || []))];
     const quickBtns = revisions.map(([label,prompt]) => {
       const btn = action(label,()=>submitRevision(prompt),"quick-chip");
       chips.append(btn);
@@ -900,7 +1030,8 @@ async function init() {
   dwellMs = stored.dwellMs ?? settings.dwellMs;
 
   const load = file => fetch(chrome.runtime.getURL("config/" + file + ".json")).then(r=>r.json());
-  personas = stored.personas || await load("personas");
+  basePersonas = stored.personas || await load("personas");
+  personas = [...basePersonas];
   if (!settings.slots?.length) {
     const ids = settings.personaIds?.length ? settings.personaIds : [settings.personaId || "rational"];
     settings.slots = ids.map((personaId,i)=>({id:"slot-"+i,personaId}));

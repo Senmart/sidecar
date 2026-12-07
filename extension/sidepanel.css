@@ -1038,3 +1038,69 @@ input:not([type="checkbox"]), textarea, select {
   font-weight: 600;
   color: var(--supporting);
 }
+
+/* Per-Persona Multi-Domain Pills */
+.domain-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: -2px 0 8px;
+}
+
+.domain-pill {
+  padding: 1.5px 7px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 999px;
+  color: var(--supporting);
+  background: var(--line-subtle);
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+.domain-pill:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--line);
+  filter: none;
+}
+.domain-pill.active {
+  background: var(--accent-tint);
+  color: var(--accent);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+/* Lens / Perspective Companion Hero Zone */
+.lens-zone {
+  background: var(--draft-bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 11px;
+  display: grid;
+  gap: 8px;
+}
+.lens-thought {
+  font-size: 13.5px;
+  line-height: 1.58;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.lens-insight {
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: var(--accent-tint);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.48;
+}
+.lens-insight-label {
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+.lens-action {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--secondary);
+}
