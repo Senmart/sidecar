@@ -32,6 +32,25 @@ export function emailHistory(pageRows, apiRows) {
 
 export function pageHistory(ctx) {
   if (ctx.messages) return ctx.messages;
+  if (ctx.focusKind === "comment") {
+    const rows = [];
+    if (ctx.parentText) {
+      const op = ctx.postAuthor ? ` @${ctx.postAuthor}` : "";
+      rows.push({role: "customer", text: `[博主主帖${op}] ${ctx.parentText}`});
+    }
+    for (const item of ctx.aboveComments || []) {
+      const label = item.roleLabel || (item.speakerRole === "op" ? "博主本人" : "路人");
+      rows.push({role: "customer", text: `[${label}${item.author ? " @" + item.author : ""}] ${item.text}`});
+    }
+    const focusLabel = ctx.roleLabel || (ctx.speakerRole === "op" ? "博主本人" : "路人");
+    const who = ctx.author ? ` @${ctx.author}` : "";
+    rows.push({role: "customer", text: `<当前焦点> [${focusLabel}${who}] ${ctx.text}`});
+    return rows;
+  }
+  if (ctx.focusKind === "post") {
+    const op = ctx.postAuthor || ctx.author;
+    return [{role: "customer", text: `[博主主帖${op ? " @" + op : ""}] ${ctx.text}`}];
+  }
   return [ctx.parentText, ctx.text].filter(Boolean).map(text => ({role:"customer", text}));
 }
 

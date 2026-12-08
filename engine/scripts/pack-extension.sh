@@ -1,31 +1,45 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
 version="$(tr -d '[:space:]' < "$root/VERSION")"
-mkdir -p "$root/dist"
+mkdir -p "$root/engine/dist"
 python3 - "$root" "$version" <<'PY'
 from pathlib import Path
 import sys
 import json
+import re
 import hashlib
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 root = Path(sys.argv[1])
 source = root / "extension"
-target = root / "dist" / f"sidecar-extension-v{sys.argv[2]}.zip"
+version = sys.argv[2]
+match = re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-alpha\.(0|[1-9]\d*))?", version)
+if not match:
+    raise SystemExit(f"Invalid Sidecar version: {version}")
+parts = [int(part) for part in match.groups()[:3]]
+if match[4] is not None:
+    parts.append(int(match[4]) + 1)
+if not any(parts) or max(parts) > 65535:
+    raise SystemExit(f"Invalid Chrome version components: {version}")
+chrome_version = ".".join(map(str, parts))
+manifest = json.loads((source / "manifest.json").read_text())
+if manifest.get("version_name") != version or manifest.get("version") != chrome_version:
+    raise SystemExit(f"Manifest version does not match VERSION ({version}, Chrome {chrome_version})")
+target = root / "engine" / "dist" / f"sidecar-extension-v{sys.argv[2]}.zip"
 names = [
-    "manifest.json", "content.js", "desk.js", "background.js", "sidepanel.html", "sidepanel.css",
+    "manifest.json", "content.js", "site-adapters.js", "background.js", "sidepanel.html", "sidepanel.css",
     "sidepanel.js", "setup.mjs", "analysis.mjs", "conversation.mjs", "feedback.mjs", "remote-url.mjs",
-    "result-cache.mjs", "config/scenes.json", "config/personas.json",
+    "result-cache.mjs", "generation-stats.mjs", "page-images.mjs", "config/scenes.json", "config/personas.json",
     *(f"icons/sidecar-{size}.png" for size in (16, 32, 48, 128)),
 ]
 files = [source / name for name in names]
 markers = set()
 private_hashes = set()
-for manifest in (root / "domains").glob("*/domain.json"):
+for manifest in (root / "local" / "domains").glob("*/domain.json"):
     domain = json.loads(manifest.read_text())
-    markers.update(site["origin"] for site in domain.get("sites", []) if site.get("origin"))
+    markers.update(site["origin"] for site in domain.get("sites", []) if site.get("origin") and site.get("publicOrigin") is not True)
     markers.update(scene["id"] for scene in domain.get("scenes", []) if scene.get("id"))
     for asset in manifest.parent.rglob("*"):
         if asset.is_file() and not asset.is_symlink():

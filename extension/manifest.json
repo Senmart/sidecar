@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "Sidecar",
-  "version": "0.4.1",
-  "version_name": "0.4.1",
+  "version": "0.4.2.3",
+  "version_name": "0.4.2-alpha.2",
   "description": "AI 原生网页与会话表达副驾：优先本机 Codex CLI，无本机环境时自动回落 API Key，提供中文审核、一键填框与快捷微调。",
   "permissions": [
     "storage",
@@ -35,7 +35,7 @@
         "https://*/*"
       ],
       "js": [
-        "desk.js",
+        "site-adapters.js",
         "content.js"
       ],
       "run_at": "document_idle"

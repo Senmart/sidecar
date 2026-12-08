@@ -10,9 +10,10 @@ import sqlite3
 import shutil
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATA_DIR = REPO_ROOT / "data"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DATA_DIR = REPO_ROOT / "local" / "data"
 
 
 def data_root(base_dir: Path | str | None = None) -> Path:
@@ -98,6 +99,37 @@ def init_db(base_dir: Path | str | None = None) -> Path:
                 ON action_journal (domain, scene, persona, at DESC);
             CREATE INDEX IF NOT EXISTS idx_journal_thread
                 ON action_journal (thread, at DESC);
+
+            CREATE TABLE IF NOT EXISTS insights (
+                id TEXT PRIMARY KEY,
+                at TEXT NOT NULL,
+                persona TEXT NOT NULL,
+                domains_json TEXT NOT NULL DEFAULT '[]',
+                source_url TEXT NOT NULL DEFAULT '',
+                source_title TEXT NOT NULL DEFAULT '',
+                excerpt TEXT NOT NULL DEFAULT '',
+                thought TEXT NOT NULL DEFAULT '',
+                insight TEXT NOT NULL,
+                action TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_insights_at
+                ON insights (at DESC);
+
+            CREATE TABLE IF NOT EXISTS cruise_findings (
+                id TEXT PRIMARY KEY,
+                at TEXT NOT NULL,
+                platform TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '',
+                author TEXT NOT NULL DEFAULT '',
+                score INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'pending_review',
+                persona TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL DEFAULT '',
+                opinion TEXT NOT NULL DEFAULT '',
+                payload_json TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE INDEX IF NOT EXISTS idx_cruise_status_at
+                ON cruise_findings (status, at DESC);
             """
         )
     try:
@@ -105,6 +137,22 @@ def init_db(base_dir: Path | str | None = None) -> Path:
     except OSError:
         pass
     return path
+
+
+def reply_generation_times(as_of_ms: int, base_dir: Path | str | None = None) -> list[dict]:
+    path = db_path(base_dir)
+    if not path.is_file():
+        return []
+    with sqlite3.connect(path) as conn:
+        rows = conn.execute("""
+            SELECT id, json_extract(payload_json, '$.durationMs') FROM action_journal
+            WHERE kind = 'generation_completed' AND json_extract(payload_json, '$.mode') = 'reply'
+              AND json_type(payload_json, '$.durationMs') = 'integer'
+              AND json_extract(payload_json, '$.durationMs') >= 0
+              AND julianday(at) > julianday(? / 1000.0, 'unixepoch', '-1 day')
+              AND julianday(at) <= julianday(? / 1000.0, 'unixepoch')
+        """, (as_of_ms, as_of_ms))
+        return [{"id": event_id, "durationMs": ms} for event_id, ms in rows]
 
 
 def record_journal_event(event: dict, base_dir: Path | str | None = None) -> bool:
@@ -141,14 +189,90 @@ def record_journal_event(event: dict, base_dir: Path | str | None = None) -> boo
 
     lesson = str(draft.get("styleLesson") or "").strip()
     if inserted and lesson:
-        notes_file = (
-            domain_dir(domain, base_dir) / "style-lessons.md"
-            if domain and domain != "general"
-            else core_dir(base_dir) / "style-lessons.md"
+        record_style_rule(
+            lesson,
+            persona=str(event.get("persona") or ""),
+            domain=domain,
+            scene=str(event.get("scene") or ""),
+            base_dir=base_dir,
         )
-        notes_file.parent.mkdir(parents=True, exist_ok=True)
-        with open(notes_file, "a", encoding="utf-8") as fp:
-            fp.write(f"- [{event.get('scene', '')}/{event.get('persona', '')}] {lesson}\n")
+    return inserted
+
+
+def _style_notes_file(domain: str, base_dir: Path | str | None = None) -> Path:
+    return (
+        domain_dir(domain, base_dir) / "style-lessons.md"
+        if domain and domain != "general"
+        else core_dir(base_dir) / "style-lessons.md"
+    )
+
+
+def _strip_style_prefix(line: str) -> str:
+    if line.startswith("- [") and "] " in line:
+        return line.split("] ", 1)[1].strip()
+    return line.lstrip("- ").strip()
+
+
+def record_style_rule(
+    rule_text: str,
+    *,
+    persona: str,
+    domain: str = "general",
+    scene: str = "global",
+    base_dir: Path | str | None = None,
+) -> bool:
+    clean = re.sub(r"\s+", " ", (rule_text or "").strip())[:240]
+    if not clean:
+        return False
+    notes_file = _style_notes_file(domain or "general", base_dir)
+    notes_file.parent.mkdir(parents=True, exist_ok=True)
+    if notes_file.is_file():
+        recent = notes_file.read_text(encoding="utf-8").splitlines()[-40:]
+        if any(_strip_style_prefix(line) == clean for line in recent):
+            return False
+    tag = f"{scene or 'global'}/{persona or ''}".strip("/")
+    with open(notes_file, "a", encoding="utf-8") as fp:
+        fp.write(f"- [{tag}] {clean}\n")
+    return True
+
+
+def record_insight(item: dict, base_dir: Path | str | None = None) -> bool:
+    if not isinstance(item, dict) or not item.get("id"):
+        return False
+    insight_text = str(item.get("insight") or item.get("thought") or "").strip()
+    if not insight_text:
+        return False
+    path = init_db(base_dir)
+    at = str(item.get("at") or datetime.now(timezone.utc).isoformat())
+    persona = str(item.get("persona") or "")
+    domains = item.get("domains") if isinstance(item.get("domains"), list) else []
+    source_url = str(item.get("sourceUrl") or "")
+    source_title = str(item.get("sourceTitle") or "")
+    excerpt = str(item.get("excerpt") or "")[:600]
+    thought = str(item.get("thought") or "")
+    action = str(item.get("action") or "")
+    sql = (
+        "INSERT OR IGNORE INTO insights "
+        "(id, at, persona, domains_json, source_url, source_title, excerpt, thought, insight, action) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    with _connect(path) as conn:
+        cur = conn.execute(
+            sql,
+            (
+                str(item["id"]), at, persona,
+                json.dumps([str(d) for d in domains], ensure_ascii=False),
+                source_url, source_title, excerpt, thought, insight_text, action,
+            ),
+        )
+        inserted = cur.rowcount > 0
+    if inserted:
+        md_file = core_dir(base_dir) / "insights.md"
+        md_file.parent.mkdir(parents=True, exist_ok=True)
+        tag = f"（{', '.join(str(d) for d in domains)}）" if domains else ""
+        src = f" · {source_url}" if source_url else ""
+        with open(md_file, "a", encoding="utf-8") as fp:
+            fp.write(f"- [{at[:10]}] **{persona}**{tag}：{insight_text}{src}\n")
     return inserted
 
 
@@ -158,16 +282,20 @@ def read_guidance(
     base_dir: Path | str | None = None,
     domain: str = "general",
 ) -> str:
-    notes_file = (
-        domain_dir(domain, base_dir) / "style-lessons.md"
-        if domain and domain != "general"
-        else core_dir(base_dir) / "style-lessons.md"
-    )
+    notes_file = _style_notes_file(domain or "general", base_dir)
     if not notes_file.is_file():
         return ""
     lines = notes_file.read_text(encoding="utf-8").splitlines()
-    prefix = f"- [{scene}/{persona}] "
-    matched = [line for line in lines if not line.startswith("- [") or line.startswith(prefix)]
+    exact_prefix = f"- [{scene}/{persona}] "
+    global_prefix = f"- [global/{persona}] "
+    persona_suffix = f"/{persona}] "
+    matched = [
+        line for line in lines
+        if not line.startswith("- [")
+        or line.startswith(exact_prefix)
+        or line.startswith(global_prefix)
+        or (domain == "general" and persona and persona_suffix in line)
+    ]
     return "\n".join(matched[-20:]).strip()
 
 
@@ -297,14 +425,61 @@ def domains_root(domains_dir: Path | str | None = None) -> Path:
     if domains_dir is not None:
         return Path(domains_dir)
     env = os.environ.get("SIDECAR_DOMAINS_DIR")
-    return Path(env) if env else (REPO_ROOT / "domains")
+    return Path(env) if env else (REPO_ROOT / "local" / "domains")
+
+
+def personas_root(personas_dir: Path | str | None = None) -> Path:
+    if personas_dir is not None:
+        return Path(personas_dir)
+    env = os.environ.get("SIDECAR_PERSONAS_DIR")
+    return Path(env) if env else (REPO_ROOT / "local" / "personas")
+
+
+def list_local_personas(personas_dir: Path | str | None = None) -> list[dict]:
+    root = personas_root(personas_dir)
+    if not root.is_dir():
+        return []
+    items: list[dict] = []
+    seen: set[str] = set()
+    for path in sorted(root.glob("*.json")):
+        if path.name.startswith(".") or not path.is_file():
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        rows = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            pid = str(row.get("id") or "").strip()
+            name = str(row.get("name") or "").strip()
+            profile = str(row.get("profile") or "").strip()
+            if not pid or not name or not profile or pid in seen:
+                continue
+            seen.add(pid)
+            entry = {
+                "id": pid,
+                "name": name,
+                "enabled": row.get("enabled", True) is not False,
+                "profile": profile,
+            }
+            for key in ("role", "evidenceSource", "attention", "threshold", "contextShift", "replyInstructions"):
+                if isinstance(row.get(key), str) and row[key].strip():
+                    entry[key] = row[key].strip()
+            for key in ("domains", "samples", "antiPatterns"):
+                if isinstance(row.get(key), list):
+                    entry[key] = [str(v).strip() for v in row[key] if isinstance(v, str) and v.strip()]
+            items.append(entry)
+    return items
 
 
 def _domain_terms(text: str) -> set[str]:
     words = set(re.findall(r"[a-zа-яё0-9]{3,}", (text or "").casefold()))
     for phrase in re.findall(r"[\u3400-\u9fff]+", text or ""):
         words.update(phrase[i : i + 2] for i in range(len(phrase) - 1))
-    return words
+    # Generic invitations also appear in unrelated sample replies.
+    return words - {"давайте", "пожалуйста", "здравствуйте", "please", "hello"}
 
 
 def discover_domains(domains_dir: Path | str | None = None) -> dict[str, dict]:
@@ -324,6 +499,37 @@ def discover_domains(domains_dir: Path | str | None = None) -> dict[str, dict]:
             continue
         found[domain_id] = {**data, "id": domain_id, "_dir": entry}
     return found
+
+
+def _domain_sites(spec: dict) -> list[dict]:
+    sites = []
+    for site in spec.get("sites") or []:
+        if not isinstance(site, dict) or not isinstance(site.get("origin"), str):
+            continue
+        origin = site["origin"].rstrip("/")
+        try:
+            url = urlsplit(origin)
+            if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
+                    or url.password is not None or url.path or url.query or url.fragment
+                    or re.search(r"[\s*?#]", origin)):
+                continue
+            port = url.port
+        except ValueError:
+            continue
+        host = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
+        default_port = 443 if url.scheme == "https" else 80
+        origin = f"{url.scheme}://{host}" + (f":{port}" if port is not None and port != default_port else "")
+        entry = {
+            "origin": origin,
+            "label": str(site.get("label") or origin),
+            "kind": str(site.get("kind") or "web"),
+        }
+        if isinstance(site.get("capture"), dict):
+            entry["capture"] = site["capture"]
+        if entry["kind"] == "web" and site.get("activation") == "whitelist":
+            entry["activation"] = "whitelist"
+        sites.append(entry)
+    return sites
 
 
 def list_domain_extensions(domains_dir: Path | str | None = None) -> list[dict]:
@@ -347,15 +553,7 @@ def list_domain_extensions(domains_dir: Path | str | None = None) -> list[dict]:
             for pair in (spec.get("quickRevisions") or [])
             if isinstance(pair, (list, tuple)) and len(pair) == 2 and pair[0] and pair[1]
         ]
-        sites = [
-            {
-                "origin": str(s["origin"]).rstrip("/"),
-                "label": str(s.get("label") or s["origin"]),
-                "kind": str(s.get("kind") or "web"),
-            }
-            for s in (spec.get("sites") or [])
-            if isinstance(s, dict) and isinstance(s.get("origin"), str) and s["origin"].startswith("http")
-        ]
+        sites = _domain_sites(spec)
         base: Path = spec["_dir"].resolve()
         library_rel = spec.get("replyLibrary")
         rules_rel = spec.get("rulesFile")
@@ -380,6 +578,7 @@ def list_domain_extensions(domains_dir: Path | str | None = None) -> list[dict]:
             "id": domain_id,
             "label": str(spec.get("label") or domain_id),
             "dirPath": str(base),
+            "hasKnowledge": bool(files or library_rel or rules_rel or spec.get("links")),
             "scenes": scenes,
             "quickRevisions": quick,
             "sites": sites,
@@ -481,4 +680,74 @@ def retrieve_domain_context(
     if isinstance(links, dict) and links:
         out["links"] = {str(k): str(v) for k, v in links.items() if isinstance(k, str) and isinstance(v, str)}
 
+    pricing = _retrieve_domain_pricing(domain_id, query, base_dir=None if domains_dir is None else Path(domains_dir).parent / "data")
+    if pricing:
+        out["pricing"] = pricing
+
     return out if len(out) > 1 else {}
+
+
+_PRICING_TRIGGER_RE = re.compile(
+    r"(价格|报价|费用|费率|多少钱|成本|模型|price|pricing|cost|rate|model|api|token|цен|стоим|тариф|модел)",
+    re.I,
+)
+
+
+def _retrieve_domain_pricing(
+    domain_id: str,
+    query: str,
+    *,
+    base_dir: Path | str | None = None,
+    limit: int = 6,
+) -> dict:
+    if not _PRICING_TRIGGER_RE.search(query or ""):
+        return {}
+    ddir = domain_dir(domain_id, base_dir)
+    if not ddir.is_dir():
+        return {}
+    model_files = sorted(ddir.glob("*-models.json"))
+    if not model_files:
+        return {}
+    data = _read_json(model_files[0], {})
+    rows = data.get("models")
+    if not isinstance(rows, list) or not rows:
+        return {}
+    q_lower = (query or "").lower()
+    tokens = [tok for tok in re.findall(r"[a-z0-9._-]{2,}", q_lower) if tok not in {"api", "the", "and", "for", "per", "usd"}]
+    scored = []
+    for idx, row in enumerate(rows):
+        if not isinstance(row, list) or len(row) < 3:
+            continue
+        name, cat, price = str(row[0]), str(row[1]), str(row[2])
+        hay = f"{name} {cat}".lower()
+        score = sum(3 if tok in name.lower() else 1 for tok in tokens if tok in hay)
+        if score > 0:
+            scored.append((score, -idx, f"{name} ({cat}): {price}"))
+    scored.sort(key=lambda r: (-r[0], -r[1]))
+    matched = [item for _, _, item in scored[:limit]]
+    if not matched:
+        return {}
+    return {"source": str(data.get("source") or ""), "date": str(data.get("date") or ""), "items": matched}
+
+
+def retrieve_domains_context(
+    domain_ids: list[str],
+    query: str,
+    domains_dir: Path | str | None = None,
+    *,
+    selected_by_domain: dict[str, list[str]] | None = None,
+) -> dict:
+    clean_ids = [d for d in dict.fromkeys(str(x).strip() for x in (domain_ids or [])) if d and d != "general"]
+    if not clean_ids:
+        return {}
+    if len(clean_ids) == 1:
+        did = clean_ids[0]
+        sel = selected_by_domain.get(did, []) if isinstance(selected_by_domain, dict) else None
+        return retrieve_domain_context(did, query, domains_dir, selected=sel)
+    bundle: list[dict] = []
+    for did in clean_ids[:6]:
+        sel = selected_by_domain.get(did, []) if isinstance(selected_by_domain, dict) else None
+        ctx = retrieve_domain_context(did, query, domains_dir, selected=sel)
+        if ctx:
+            bundle.append(ctx)
+    return {"domains": bundle} if bundle else {}
