@@ -4,6 +4,7 @@
 
 ## 在途推进
 - 当前版本：`v0.4.3`（同会话双轮分析与安全填入、微调暂存、身份关系与行动短语、参谋竖排及原生网页高亮）。
+- 开发版 `v0.4.4-alpha.0` 增加本机与远端逐次调用日志，保存文本请求、分身与参谋的完整生成内容、状态、耗时及通道返回的用量。
 - 顶层结构收拢为 4 个目录：`extension/`（Chrome 扩展）、`engine/`（`bridge / core / runner / config / scripts / tests / dist`）、`local/`（统一私人隔离区：`personas / domains / data`）、`docs/`。
 - 推理通道采用「本机 `codex exec` 优先 + API Key 自动兜底」双模式；默认本机参数为 `gpt-6.2-sol` / 思考强度 `low` / 服务档位 `ultrafast`（超快）。
 

@@ -1,6 +1,7 @@
 """Stratified local storage for standalone Sidecar: SQLite core + human-readable core + domains."""
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 import os
@@ -48,7 +49,7 @@ def _connect(path: Path) -> sqlite3.Connection:
 
 def init_db(base_dir: Path | str | None = None) -> Path:
     path = db_path(base_dir)
-    with _connect(path) as conn:
+    with closing(_connect(path)) as conn, conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS style_samples (
@@ -153,6 +154,45 @@ def reply_generation_times(as_of_ms: int, base_dir: Path | str | None = None) ->
               AND julianday(at) <= julianday(? / 1000.0, 'unixepoch')
         """, (as_of_ms, as_of_ms))
         return [{"id": event_id, "durationMs": ms} for event_id, ms in rows]
+
+
+_SECRET_FIELD = re.compile(r"^(?:authorization|api[-_ ]?key|(?:access|refresh|remote)[-_ ]?token|token|password|secret|密码|令牌)$", re.I)
+_INLINE_SECRET = re.compile(
+    r"(Bearer\s+)[A-Za-z0-9._~+/=-]+|\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}|"
+    r"((?:api[-_ ]?key|(?:access|refresh|remote)[-_ ]?token|password|密码|令牌)[\x22\x27]?\s*[:=：]\s*[\x22\x27]?)[^\s,，;；&\x22\x27]+",
+    re.I,
+)
+
+
+def scrub_call_data(value):
+    if isinstance(value, dict):
+        return {
+            key: "[已隐藏]" if _SECRET_FIELD.fullmatch(key) else scrub_call_data(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [scrub_call_data(item) for item in value]
+    if isinstance(value, str):
+        return _INLINE_SECRET.sub(lambda match: (match[1] or match[2] or "") + "[已隐藏]", value)
+    return value
+
+
+def record_model_call(event: dict, base_dir: Path | str | None = None) -> bool:
+    event = scrub_call_data(event)
+    with closing(_connect(init_db(base_dir))) as conn, conn:
+        cur = conn.execute(
+            """
+            INSERT INTO action_journal (id, at, kind, domain, scene, persona, payload_json)
+            VALUES (?, ?, 'model_call', ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json
+            WHERE action_journal.kind = 'model_call'
+              AND json_extract(action_journal.payload_json, '$.status') = 'started'
+            """,
+            (event["id"], event["at"], event.get("domain") or "general",
+             event.get("scene") or "", event.get("persona") or "",
+             json.dumps(event, ensure_ascii=False, separators=(",", ":"))),
+        )
+        return cur.rowcount > 0
 
 
 def record_journal_event(event: dict, base_dir: Path | str | None = None) -> bool:

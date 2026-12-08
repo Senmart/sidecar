@@ -1,5 +1,7 @@
 import base64
 import json
+import sqlite3
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -31,6 +33,39 @@ class BridgeTests(unittest.TestCase):
             self.assertFalse(store.record_journal_event(event, base_dir=tmp))
             guidance = store.read_guidance("public", "rational", base_dir=tmp)
             self.assertIn("先答核心不绕弯", guidance)
+
+    def test_calls_store_usage_and_advisor_output_and_record_timeouts(self):
+        reaction = {"id": "advisor", "wouldReplyZh": "先确认范围。"}
+        request = {"conversation": {"task": "perspectives", "messages": [
+            {"role": "customer", "text": "apiKey=private-test-value"}],
+            "perspectives": [{"id": "advisor"}]}}
+
+        def run(args, **kwargs):
+            self.assertIn("--json", args)
+            output = Path(args[args.index("-o") + 1])
+            output.write_text(json.dumps({"perspectiveReactions": [reaction]}))
+            usage = {"input_tokens": 21, "output_tokens": 5}
+            event = json.dumps({"type": "turn.completed", "usage": usage})
+            return subprocess.CompletedProcess(args, 0, stdout=event)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"SIDECAR_DATA_DIR": tmp}), \
+             patch.object(server, "isolated_home"), patch.object(server.shutil, "which", return_value="codex"), \
+             patch.object(server.subprocess, "run", side_effect=run) as invoke:
+            self.assertEqual(server.logged_reply(request), (200, {"perspectiveReactions": [reaction]}))
+            invoke.side_effect = subprocess.TimeoutExpired("codex", 105)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                server.logged_reply(request)
+            with sqlite3.connect(store.db_path()) as db:
+                rows = db.execute("SELECT payload_json FROM action_journal ORDER BY at").fetchall()
+                self.assertEqual(len(rows), 2)
+                self.assertNotIn("private-test-value", rows[0][0])
+                succeeded, timeout = (json.loads(row[0]) for row in rows)
+                self.assertEqual(succeeded["response"]["perspectiveReactions"], [reaction])
+                self.assertEqual(succeeded["usage"]["input_tokens"], 21)
+                self.assertEqual(timeout["status"], "timeout")
+                self.assertIn("durationMs", timeout)
+                self.assertFalse(store.record_model_call({**succeeded, "status": "started"}))
+                self.assertEqual(db.execute("SELECT payload_json FROM action_journal ORDER BY at").fetchone(), rows[0])
 
     def test_retrieve_core_context_matches_corpus_and_lorebook(self):
         with tempfile.TemporaryDirectory() as tmp:

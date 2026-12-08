@@ -569,7 +569,8 @@ async function generate(payload, config, images = []) {
     });
   }
   const res = await chrome.runtime.sendMessage({type:"REMOTE_ANALYZE", payload:{conversation:payload, images,
-    settings:{remoteToken, fallbackProvider:config.fallbackProvider, remoteModel:config.remoteModel, baseUrl:config.baseUrl}}});
+    settings:{remoteToken, fallbackProvider:config.fallbackProvider, remoteModel:config.remoteModel, baseUrl:config.baseUrl}}})
+    .finally(() => { flushEvents(bridge).catch(()=>{}); });
   if (!res?.ok) throw new Error(res?.error || "远端生成失败。");
   return res.data;
 }
@@ -1630,6 +1631,8 @@ async function summonCompanion(card, persona) {
     const history = card.deliveryReading?.messages || card.messages;
     const payload = {
       task: "perspectives",
+      scene: card.scene.id,
+      domain: card.domains?.[0] || "general",
       messages: history.map(({zh, ...m}) => m),
       perspectives: [persona]
     };
@@ -2126,7 +2129,7 @@ $("translateBtn").onclick = async () => {
   item.translating = true; showReading(item);
   try {
     const started = performance.now();
-    const res = await generate({task:"translate",text:latest.text},settings);
+    const res = await generate({task:"translate",scene:item.sceneId,text:latest.text},settings);
     const durationMs = Math.round(performance.now() - started);
     if (typeof res?.incomingZh !== "string" || !res.incomingZh.trim()) throw new Error("未返回译文。");
     if (reading === item) item.translation = res.incomingZh;

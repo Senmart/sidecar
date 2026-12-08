@@ -8,8 +8,12 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
+from datetime import datetime, timezone
+from time import monotonic
+from uuid import uuid4
 from threading import BoundedSemaphore
 import tomllib
 
@@ -115,7 +119,7 @@ def write_prompt_images(images, work):
     return paths
 
 
-def generate(request):
+def generate(request, audit=None):
     model = request.get("model", DEFAULT_MODEL)
     effort = request.get("reasoning", DEFAULT_REASONING)
     tier = request.get("tier", DEFAULT_TIER)
@@ -213,7 +217,7 @@ def generate(request):
         schema.write_text(json.dumps({"type": "object", "additionalProperties": False,
             "properties": fields, "required": list(fields)}))
         output = work / "answer.json"
-        args = [cli, "exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
+        args = [cli, "exec", "--ephemeral", "--json", "--sandbox", "read-only", "--skip-git-repo-check",
                 "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0",
                 "-c", "model_instructions_file=" + json.dumps(str(role)), "--model", model,
                 "-c", "model_reasoning_effort=" + json.dumps(effort), "-c", "service_tier=" + json.dumps(tier)]
@@ -223,11 +227,24 @@ def generate(request):
             args.extend(("--image", str(path)))
         args.extend(("--output-schema", str(schema), "-o", str(output), "-"))
         result = subprocess.run(args, cwd=tmp, env={**os.environ, "CODEX_HOME": str(home)},
-            input=json.dumps(conversation, ensure_ascii=False), text=True, stdout=subprocess.DEVNULL,
+            input=json.dumps(conversation, ensure_ascii=False), text=True, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, timeout=105)
+        if audit is not None:
+            for line in (result.stdout or "").splitlines():
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get("type") == "turn.completed" and isinstance(event.get("usage"), dict):
+                    audit["usage"] = event["usage"]
         if result.returncode or not output.is_file():
             raise RuntimeError("本机生成失败，请检查 Codex 登录状态和模型。")
-        answer = json.loads(output.read_text())
+        raw_answer = output.read_text()
+        if audit is not None:
+            audit["response"] = raw_answer
+        answer = json.loads(raw_answer)
+        if audit is not None:
+            audit["response"] = answer
         if perspectives_only:
             if not isinstance(answer, dict) or not isinstance(answer.get("perspectiveReactions"), list):
                 raise RuntimeError("本机返回的陪逛视角格式无效。")
@@ -252,6 +269,52 @@ def generate(request):
             if not isinstance(answer["perspectiveReactions"], list) or not isinstance(answer["highValueHooks"], list):
                 raise RuntimeError("本机返回的陪逛视角或高能评论格式无效。")
         return answer
+
+
+def logged_reply(data):
+    started = monotonic()
+    conversation = data.get("conversation")
+    fields = conversation if isinstance(conversation, dict) else {}
+    persona = fields.get("persona")
+    images = data.get("images")
+    call = {
+        "id": str(uuid4()), "kind": "model_call", "status": "started",
+        "at": datetime.now(timezone.utc).isoformat(),
+        "channel": "codex", "model": data.get("model", DEFAULT_MODEL),
+        "reasoning": data.get("reasoning", DEFAULT_REASONING),
+        "tier": data.get("tier", DEFAULT_TIER),
+        "mode": fields.get("task") or fields.get("mode") or "reply",
+        "domain": fields.get("domain") or "general", "scene": fields.get("scene") or "",
+        "persona": persona.get("id", "") if isinstance(persona, dict) else "",
+        "imageCount": len(images) if isinstance(images, list) else 0,
+        "request": conversation,
+    }
+    # The audit must survive a companion restart or a disconnected browser.
+    store.record_model_call(call)
+    try:
+        if not SLOTS.acquire(blocking=False):
+            call.update(status="failed", httpStatus=429, error="本机正在处理其他草稿，请稍后重试。")
+            return 429, {"error": call["error"]}
+        try:
+            answer = generate(data, call)
+        finally:
+            SLOTS.release()
+        call.update(status="succeeded", httpStatus=200, response=answer)
+        return 200, answer
+    except Exception as exc:
+        status = "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "failed"
+        call.update(status=status, errorType=type(exc).__name__)
+        if isinstance(exc, (ValueError, TypeError)):
+            call["httpStatus"] = 400
+        elif isinstance(exc, (OSError, RuntimeError, subprocess.TimeoutExpired)):
+            call["httpStatus"] = 503
+        if isinstance(exc, (RuntimeError, ValueError)) and not isinstance(exc, json.JSONDecodeError):
+            call["error"] = str(exc)
+        raise
+    finally:
+        call.update(finishedAt=datetime.now(timezone.utc).isoformat(),
+                    durationMs=round((monotonic() - started) * 1000))
+        store.record_model_call(call)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -288,19 +351,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed() or self.headers.get("Origin") != ORIGIN:
             return self.reply(403, {"error": "仅接受 Sidecar 扩展。"})
-        if self.path not in ("/reply", "/record", "/catalog", "/reference", "/insight", "/style-rule", "/generation-times"):
+        if self.path not in ("/reply", "/record", "/model-call", "/catalog", "/reference", "/insight", "/style-rule", "/generation-times"):
             return self.reply(404, {})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {})
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            limit = 13 * 1024 * 1024 if self.path == "/reply" else 512 * 1024
+            limit = {"/reply": 13 * 1024 * 1024, "/model-call": 32 * 1024 * 1024}.get(self.path, 512 * 1024)
             if not 0 < length <= limit:
                 return self.reply(413, {})
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("请求必须为对象。")
-            if length > 512 * 1024 and not data.get("images"):
+            if length > 512 * 1024 and self.path == "/reply" and not data.get("images"):
                 return self.reply(413, {})
             if self.path == "/generation-times":
                 as_of = data.get("asOf")
@@ -319,6 +382,15 @@ class Handler(BaseHTTPRequestHandler):
                         selected_by_domain=data.get("filesByDomain") if isinstance(data.get("filesByDomain"), dict) else {}))
                 return self.reply(200, store.retrieve_domain_context(data.get("domain", ""), str(data.get("query", "")),
                     selected=data.get("files", [])))
+            if self.path == "/model-call":
+                if (
+                    not isinstance(data.get("id"), str) or not data["id"]
+                    or not isinstance(data.get("at"), str)
+                    or data.get("kind") != "model_call"
+                    or data.get("status") not in ("started", "succeeded", "failed", "timeout")
+                ):
+                    raise ValueError("无效调用记录。")
+                return self.reply(200, {"inserted": store.record_model_call(data)})
             if self.path == "/record":
                 if not isinstance(data.get("id"), str) or not data["id"]:
                     raise ValueError("记录缺少 ID。")
@@ -337,16 +409,10 @@ class Handler(BaseHTTPRequestHandler):
                     domain=str(data.get("domain") or "general"),
                     scene=str(data.get("scene") or "global"),
                 )})
-            if not SLOTS.acquire(blocking=False):
-                return self.reply(429, {"error": "本机正在处理其他草稿，请稍后重试。"})
-            try:
-                answer = generate(data)
-            finally:
-                SLOTS.release()
-            self.reply(200, answer)
+            self.reply(*logged_reply(data))
         except (ValueError, TypeError):
             self.reply(400, {"error": "请求或返回数据格式无效。"})
-        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        except (OSError, RuntimeError, subprocess.TimeoutExpired, sqlite3.Error) as exc:
             self.reply(503, {"error": str(exc) if isinstance(exc, RuntimeError) else "本机服务暂不可用，请重试。"})
 
 

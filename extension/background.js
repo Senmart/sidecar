@@ -1,3 +1,4 @@
+import {queueEvent} from "./feedback.mjs";
 import {validateBaseUrl} from "./remote-url.mjs";
 chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true})
   .catch(err => console.error("打开 Sidecar 侧栏失败", err.message));
@@ -46,13 +47,12 @@ function parseJsonLoose(raw) {
   return JSON.parse(cleaned);
 }
 
-async function callGemini(prompt, settings, images) {
+async function callGemini(prompt, settings, images, audit) {
   const parts = [{text:prompt}, ...images.map(url => {
     const comma = url.indexOf(",");
     return {inlineData:{mimeType:url.slice(5, url.indexOf(";")), data:url.slice(comma + 1)}};
   })];
-  const model = settings.remoteModel || "gemini-2.5-flash";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(audit.model)}:generateContent`;
   const res = await fetch(url, {
     method: "POST", redirect:"error", signal:AbortSignal.timeout(110000),
     headers: { "Content-Type": "application/json", "x-goog-api-key": settings.remoteToken },
@@ -61,12 +61,16 @@ async function callGemini(prompt, settings, images) {
       generationConfig: { temperature: 0.7, responseMimeType: "application/json" }
     })
   });
+  audit.httpStatus = res.status;
   if (!res.ok) throw new Error(`Gemini 接口错误 ${res.status}`);
   const data = await res.json();
-  return parseJsonLoose(data?.candidates?.[0]?.content?.parts?.[0]?.text || "");
+  audit.usage = data.usageMetadata;
+  audit.model = data.modelVersion || audit.model;
+  audit.response = data.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
+  return parseJsonLoose(audit.response);
 }
 
-async function callOpenAI(prompt, settings, images) {
+async function callOpenAI(prompt, settings, images, audit) {
   const content = images.length ? [{type:"text", text:prompt}, ...images.map(url =>
     ({type:"image_url", image_url:{url, detail:"high"}}))] : prompt;
   const base = validateBaseUrl(settings.baseUrl || "https://api.openai.com/v1");
@@ -77,14 +81,57 @@ async function callOpenAI(prompt, settings, images) {
       Authorization: `Bearer ${settings.remoteToken}`
     },
     body: JSON.stringify({
-      model: settings.remoteModel || "gpt-6.2-sol",
+      model: audit.model,
       response_format: { type: "json_object" },
       messages: [{ role: "user", content }]
     })
   });
+  audit.httpStatus = res.status;
   if (!res.ok) throw new Error(`远端接口错误 ${res.status}`);
   const data = await res.json();
-  return parseJsonLoose(data?.choices?.[0]?.message?.content || "");
+  audit.usage = data.usage;
+  audit.model = data.model || audit.model;
+  audit.response = data.choices?.[0]?.message?.content || "";
+  return parseJsonLoose(audit.response);
+}
+
+async function loggedRemoteCall(conversation, settings, images) {
+  const gemini = settings.fallbackProvider === "gemini";
+  const started = performance.now();
+  const audit = {
+    id: crypto.randomUUID(), kind: "model_call", status: "started", at: new Date().toISOString(),
+    channel: gemini ? "gemini" : "openai-compatible",
+    model: settings.remoteModel || (gemini ? "gemini-2.5-flash" : "gpt-6.2-sol"),
+    mode: conversation.task || conversation.mode || "reply",
+    scene: conversation.scene, domain: conversation.domain, persona: conversation.persona?.id,
+    imageCount: images.length, request: conversation
+  };
+  await queueEvent(audit);
+  try {
+    const prompt = buildPersonaPrompt(conversation);
+    const data = gemini
+      ? await callGemini(prompt, settings, images, audit)
+      : await callOpenAI(prompt, settings, images, audit);
+    audit.response = data;
+    if (conversation.task === "perspectives") {
+      if (!Array.isArray(data?.perspectiveReactions)) {
+        throw new Error("远端未返回有效的陪逛视角结果，请重试。");
+      }
+    } else if (conversation.task !== "translate" && !(Number.isSafeInteger(data?.incomingPointCount) && data.incomingPointCount >= 0)) {
+      throw new Error("远端未返回有效的来信要点数，请重新分析。");
+    }
+    audit.status = "succeeded";
+    return data;
+  } catch (error) {
+    audit.status = error.name === "TimeoutError" ? "timeout" : "failed";
+    audit.error = error instanceof SyntaxError ? "远端返回的内容无法解析。" : error.message;
+    audit.errorType = error.name;
+    throw error;
+  } finally {
+    audit.finishedAt = new Date().toISOString();
+    audit.durationMs = Math.round(performance.now() - started);
+    await queueEvent(audit);
+  }
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -97,17 +144,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, needsConfig: true, error: "未检测到本机 Codex 伴侣，请在设置中填写访问密钥或启动 python3 engine/bridge/server.py。" });
           return;
         }
-        const prompt = buildPersonaPrompt(conversation);
-        const data = settings.fallbackProvider === "gemini"
-          ? await callGemini(prompt, settings, images)
-          : await callOpenAI(prompt, settings, images);
-        if (conversation.task === "perspectives") {
-          if (!Array.isArray(data?.perspectiveReactions)) {
-            throw new Error("远端未返回有效的陪逛视角结果，请重试。");
-          }
-        } else if (conversation.task !== "translate" && !(Number.isSafeInteger(data?.incomingPointCount) && data.incomingPointCount >= 0)) {
-          throw new Error("远端未返回有效的来信要点数，请重新分析。");
-        }
+        const data = await loggedRemoteCall(conversation, settings, images);
         sendResponse({ ok: true, data });
       } catch (err) {
         sendResponse({ ok: false, error: err?.message || String(err) });

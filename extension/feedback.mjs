@@ -32,18 +32,22 @@ export function eventFor(item,kind,r,extra = {}) {
     draft:snapshot(r),...extra};
 }
 
+const secretField = /^(?:authorization|api[-_ ]?key|(?:access|refresh|remote)[-_ ]?token|token|password|secret|密码|令牌)$/i;
+
 function scrubCredentials(value) {
   if (typeof value === "string") return value
     .replace(/(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi,"$1[已隐藏]")
     .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}/g,"[已隐藏]")
-    .replace(/((?:api[_ -]?key|access[_ -]?token|password|密码|令牌)\s*[:=：]\s*)[^\s,，;；]+/gi,"$1[已隐藏]");
+    .replace(/((?:api[_ -]?key|(?:access|refresh|remote)[_ -]?token|password|密码|令牌)["\x27]?\s*[:=：]\s*["\x27]?)[^\s,，;；&"\x27]+/gi,"$1[已隐藏]");
   if (Array.isArray(value)) return value.map(scrubCredentials);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,scrubCredentials(v)]));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,secretField.test(k) ? "[已隐藏]" : scrubCredentials(v)]));
   return value;
 }
 
 export async function queueEvent(event,intent) {
-  const items = event ? {[outbox + event.id]:event} : {};
+  // Separate keys let the background finish a call while the panel is syncing its start.
+  const phase = event?.kind === "model_call" ? (event.status === "started" ? ":started" : ":finished") : "";
+  const items = event ? {[outbox + event.id + phase]:event} : {};
   if (intent) items[intents + intent.versionId + ":" + intent.part.index] = intent;
   await storage().set(scrubCredentials(items));
 }
@@ -53,9 +57,17 @@ export async function flushEvents(post) {
     const ids = await keys(outbox);
     if (!ids.length) return;
     const all = await storage().get(ids);
-    for (const event of Object.values(all).sort((a,b)=>a.at.localeCompare(b.at))) {
-      await post("record",event);
-      await storage().remove(outbox + event.id);
+    let callSyncUnavailable = false;
+    for (const [key,event] of Object.entries(all).sort(([,a],[,b])=>a.at.localeCompare(b.at))) {
+      if (event.kind === "model_call") {
+        // An older or offline companion must not consume queued call records.
+        if (callSyncUnavailable) continue;
+        try { await post("model-call",event); }
+        catch { callSyncUnavailable = true; continue; }
+      } else {
+        await post("record",event);
+      }
+      await storage().remove(key);
     }
   });
 }
