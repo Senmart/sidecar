@@ -441,8 +441,8 @@ def list_local_personas(personas_dir: Path | str | None = None) -> list[dict]:
         return []
     items: list[dict] = []
     seen: set[str] = set()
-    for path in sorted(root.glob("*.json")):
-        if path.name.startswith(".") or not path.is_file():
+    for path in sorted(root.glob("*.json"), key=lambda p: p.name.casefold()):
+        if path.name.startswith(".") or path.name == "index.json" or not path.is_file():
             continue
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
@@ -464,10 +464,10 @@ def list_local_personas(personas_dir: Path | str | None = None) -> list[dict]:
                 "enabled": row.get("enabled", True) is not False,
                 "profile": profile,
             }
-            for key in ("role", "evidenceSource", "attention", "threshold", "contextShift", "replyInstructions"):
+            for key in ("tagline", "category", "referenceFigure", "role", "color", "evidenceSource", "attention", "threshold", "contextShift", "replyInstructions"):
                 if isinstance(row.get(key), str) and row[key].strip():
                     entry[key] = row[key].strip()
-            for key in ("domains", "samples", "antiPatterns"):
+            for key in ("domains", "samples", "antiPatterns", "attentionKeywords"):
                 if isinstance(row.get(key), list):
                     entry[key] = [str(v).strip() for v in row[key] if isinstance(v, str) and v.strip()]
             items.append(entry)
@@ -557,13 +557,18 @@ def list_domain_extensions(domains_dir: Path | str | None = None) -> list[dict]:
         base: Path = spec["_dir"].resolve()
         library_rel = spec.get("replyLibrary")
         rules_rel = spec.get("rulesFile")
-        files = sorted(
+        files = [
             str(p.relative_to(base))
-            for p in base.rglob("*")
-            if p.is_file() and p.resolve().is_relative_to(base) and p.name != "domain.json"
-            and not any(part.startswith(".") for part in p.relative_to(base).parts)
-            and p.suffix.lower() in (".md", ".txt", ".json", ".pdf")
-        )
+            for p in sorted(
+                (
+                    p for p in base.rglob("*")
+                    if p.is_file() and p.resolve().is_relative_to(base) and p.name != "domain.json"
+                    and not any(part.startswith(".") for part in p.relative_to(base).parts)
+                    and p.suffix.lower() in (".md", ".txt", ".json", ".pdf")
+                ),
+                key=lambda p: (p.name.casefold(), str(p.relative_to(base)).casefold()),
+            )
+        ]
         file_roles = {}
         for rel in files:
             if rel == library_rel:

@@ -272,10 +272,14 @@ class BridgeTests(unittest.TestCase):
             schema_path = Path(args[args.index("--output-schema") + 1])
             schema = json.loads(schema_path.read_text())
             self.assertEqual(list(schema["properties"]), ["perspectiveReactions"])
+            item_props = schema["properties"]["perspectiveReactions"]["items"]["properties"]
+            self.assertIn("emotionZh", item_props)
+            self.assertIn("attentionKeywords", item_props)
             output = Path(args[args.index("-o") + 1])
             output.write_text(json.dumps({
                 "perspectiveReactions": [{
                     "id": "inversion_munger", "name": "商业逆向 · 查理·芒格",
+                    "emotionZh": "冷静审视", "attentionKeywords": ["测试对话"],
                     "roastZh": "先看赔率。", "wouldReplyZh": "我不回。", "insightZh": "安全边际优先。"
                 }]
             }, ensure_ascii=False))
@@ -285,6 +289,43 @@ class BridgeTests(unittest.TestCase):
              patch.object(server.subprocess, "run", side_effect=run):
             result = server.generate(payload)
             self.assertEqual(result["perspectiveReactions"][0]["id"], "inversion_munger")
+            self.assertEqual(result["perspectiveReactions"][0]["emotionZh"], "冷静审视")
+            self.assertEqual(result["perspectiveReactions"][0]["attentionKeywords"], ["测试对话"])
+
+    def test_individual_persona_files_and_domain_files_az_sort(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdir = root / "personas"
+            pdir.mkdir()
+            (pdir / "index.json").write_text(json.dumps(["me.json", "musk.json"]), encoding="utf-8")
+            (pdir / "me.json").write_text(json.dumps({
+                "id": "me", "name": "我", "tagline": "INTP 逻辑拆解", "role": "self",
+                "color": "#3b82f6", "profile": "逻辑拆解底色"
+            }, ensure_ascii=False), encoding="utf-8")
+            (pdir / "musk.json").write_text(json.dumps({
+                "id": "systems_musk", "name": "系统破局 · Elon Musk", "category": "系统破局",
+                "referenceFigure": "Elon Musk", "role": "perspective", "color": "#8b5cf6", "profile": "第一性原理"
+            }, ensure_ascii=False), encoding="utf-8")
+
+            loaded = {p["id"]: p for p in store.list_local_personas(personas_dir=pdir)}
+            self.assertEqual(set(loaded.keys()), {"me", "systems_musk"})
+            self.assertEqual(loaded["me"]["tagline"], "INTP 逻辑拆解")
+            self.assertEqual(loaded["me"]["color"], "#3b82f6")
+            self.assertEqual(loaded["systems_musk"]["category"], "系统破局")
+
+            ddir = root / "domains" / "demo"
+            (ddir / "assets").mkdir(parents=True)
+            (ddir / "domain.json").write_text(json.dumps({"id": "demo", "label": "Demo"}), encoding="utf-8")
+            (ddir / "z_rules.md").write_text("z", encoding="utf-8")
+            (ddir / "assets" / "Alpha.pdf").write_bytes(b"%PDF-1.4")
+            (ddir / "b_guide.md").write_text("b", encoding="utf-8")
+            [dom] = store.list_domain_extensions(domains_dir=root / "domains")
+            self.assertEqual(dom["files"], ["assets/Alpha.pdf", "b_guide.md", "z_rules.md"])
+
+    def test_role_prompt_enforces_advisor_gating_and_verbatim_keywords(self):
+        self.assertIn("必须逐字原样摘自最新消息原文或 incomingZh 的连续子串", server.ROLE)
+        self.assertIn("perspectiveReactions 必须返回 [] 保持安静", server.ROLE)
+        self.assertIn("按与当前话题的相关度从高到低排序输出", server.ROLE)
 
 
 if __name__ == "__main__":

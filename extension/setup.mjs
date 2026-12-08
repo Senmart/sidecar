@@ -117,21 +117,6 @@ export function setupGuide({
         await changed();
       }, "domain-check-item", pathHint));
       if (!chosen) continue;
-      if (d.files.length) {
-        const groupLabel = document.createElement("div");
-        groupLabel.className = "domain-group-label";
-        groupLabel.textContent = "参考文件（勾选后参与拟稿检索）";
-        list.append(groupLabel);
-        for (const f of d.files) {
-          const role = d.fileRoles?.[f] || (f.endsWith(".pdf") ? "PDF 附件资料" : "参考文档");
-          list.append(checkbox(f, chosen.files.includes(f), async on => {
-            state.domains[d.id] = chosen;
-            chosen.files = chosen.files.filter(v => v !== f);
-            if (on) chosen.files.push(f);
-            await changed();
-          }, "domain-check-item domain-child", role));
-        }
-      }
       if (d.sites.length) {
         const groupLabel = document.createElement("div");
         groupLabel.className = "domain-group-label";
@@ -144,6 +129,27 @@ export function setupGuide({
             if (on) chosen.sites.push(s.origin);
             await changed();
           }, "domain-check-item domain-child", s.origin));
+        }
+      }
+      if (d.files.length) {
+        const groupLabel = document.createElement("div");
+        groupLabel.className = "domain-group-label";
+        groupLabel.textContent = "参考文件（勾选后参与拟稿检索）";
+        list.append(groupLabel);
+        const sortedFiles = [...d.files].sort((a, b) => {
+          const aName = a.split("/").pop() || a;
+          const bName = b.split("/").pop() || b;
+          return aName.localeCompare(bName, "en", { sensitivity: "base", numeric: true }) ||
+            a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
+        });
+        for (const f of sortedFiles) {
+          const role = d.fileRoles?.[f] || (f.endsWith(".pdf") ? "PDF 附件资料" : "参考文档");
+          list.append(checkbox(f, chosen.files.includes(f), async on => {
+            state.domains[d.id] = chosen;
+            chosen.files = chosen.files.filter(v => v !== f);
+            if (on) chosen.files.push(f);
+            await changed();
+          }, "domain-check-item domain-child", role));
         }
       }
     }
@@ -273,9 +279,12 @@ export function setupGuide({
           throw new Error("本次导入请控制在 200 KB 内，单份不超过 160 KB。");
         const rows = await Promise.all(files.map(async f=>({name:f.name,text:await f.text()})));
         if (kind === "Personas") {
-          const list = JSON.parse(rows[0].text);
+          const list = rows.flatMap(r => {
+            const parsed = JSON.parse(r.text);
+            return Array.isArray(parsed) ? parsed : [parsed];
+          });
           if (!validPersonas(list)) throw new Error("人设 JSON 需要唯一 ID、名称、profile，以及至少一个启用的人设。");
-          setPersonas(list); state.personaFile = rows[0].name;
+          setPersonas(list); state.personaFile = rows.map(r => r.name).join("、");
         } else {
           const library = kind === "Lib" ? rows[0] : state.library;
           const docs = kind === "Docs" ? [...new Map([...state.docs,...rows].map(r=>[r.name,r])).values()] : state.docs;
@@ -289,8 +298,10 @@ export function setupGuide({
   handle("clearLibBtn", async()=>{state.library=null;await changed();});
   handle("clearDocsBtn", async()=>{state.docs=[];await changed();});
   handle("exportPersonasBtn", () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(getPersonas(), null, 2)], {type: "application/json"}));
     const link = document.createElement("a");
-    link.href = chrome.runtime.getURL("config/personas.json"); link.download="personas.json"; link.click();
+    link.href = url; link.download = "personas.json"; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
   return {
     restore(saved) { if (saved) state={...state,...saved}; },

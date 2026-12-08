@@ -28,11 +28,16 @@ manifest = json.loads((source / "manifest.json").read_text())
 if manifest.get("version_name") != version or manifest.get("version") != chrome_version:
     raise SystemExit(f"Manifest version does not match VERSION ({version}, Chrome {chrome_version})")
 target = root / "engine" / "dist" / f"sidecar-extension-v{sys.argv[2]}.zip"
+persona_files = sorted(
+    f"config/personas/{p.name}"
+    for p in (source / "config" / "personas").glob("*.json")
+    if p.is_file() and not p.name.startswith(".")
+)
 names = [
     "manifest.json", "content.js", "site-adapters.js", "background.js", "sidepanel.html", "sidepanel.css",
     "sidepanel.js", "setup.mjs", "analysis.mjs", "conversation.mjs", "feedback.mjs", "remote-url.mjs",
-    "result-cache.mjs", "generation-stats.mjs", "page-images.mjs", "config/scenes.json", "config/personas.json",
-    "config/site-adapter-prompt.md",
+    "result-cache.mjs", "generation-stats.mjs", "page-images.mjs", "config/scenes.json",
+    "config/site-adapter-prompt.md", *persona_files,
     *(f"icons/sidecar-{size}.png" for size in (16, 32, 48, 128)),
 ]
 files = [source / name for name in names]

@@ -122,10 +122,116 @@
     };
   }
 
+  const ATTN_MARK_ATTR = "data-sidecar-attn";
+  const ATTN_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "INPUT", "SELECT", "OPTION", "CODE", "PRE"]);
+
+  function hexToRgba(hex, alpha) {
+    const m = /^#?([0-9a-f]{6})$/i.exec((hex || "").trim());
+    if (!m) return `rgba(59, 130, 246, ${alpha})`;
+    const n = parseInt(m[1], 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+  }
+
+  function clearAttentionHighlights() {
+    const marks = document.querySelectorAll(`mark[${ATTN_MARK_ATTR}]`);
+    const parents = new Set();
+    for (const mark of marks) {
+      const parent = mark.parentNode;
+      if (!parent) continue;
+      parents.add(parent);
+      parent.replaceChild(document.createTextNode(mark.textContent || ""), mark);
+    }
+    for (const parent of parents) {
+      try { parent.normalize(); } catch { /* ignore */ }
+    }
+  }
+
+  function applyAttentionHighlights(items) {
+    clearAttentionHighlights();
+    if (!Array.isArray(items) || !items.length) return { ok: true, count: 0 };
+    const entries = [];
+    for (const item of items) {
+      if (!item || !Array.isArray(item.keywords)) continue;
+      const color = item.color || "#3b82f6";
+      const name = item.personaName || item.personaId || "人设";
+      for (const rawKw of item.keywords) {
+        const kw = typeof rawKw === "string" ? rawKw.trim() : "";
+        if (kw.length < 2) continue;
+        entries.push({ kw, lower: kw.toLowerCase(), color, name, personaId: item.personaId || "" });
+      }
+    }
+    if (!entries.length) return { ok: true, count: 0 };
+    entries.sort((a, b) => b.kw.length - a.kw.length);
+
+    const root = (lastTriggeredEl && lastTriggeredEl.isConnected && document.contains(lastTriggeredEl))
+      ? lastTriggeredEl
+      : (web?.scope?.() || document.body);
+    if (!root) return { ok: true, count: 0 };
+
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || node.nodeValue.trim().length < 2) return NodeFilter.FILTER_REJECT;
+        const el = node.parentElement;
+        if (!el || ATTN_SKIP_TAGS.has(el.tagName) || el.isContentEditable || el.closest(`[${ATTN_MARK_ATTR}]`)) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    const textNodes = [];
+    let cur;
+    while ((cur = walker.nextNode())) textNodes.push(cur);
+
+    let count = 0;
+    const maxMarks = 120;
+    for (const textNode of textNodes) {
+      if (count >= maxMarks) break;
+      const text = textNode.nodeValue;
+      const lower = text.toLowerCase();
+      const hits = [];
+      for (const entry of entries) {
+        let from = 0;
+        while (from < lower.length) {
+          const idx = lower.indexOf(entry.lower, from);
+          if (idx === -1) break;
+          const end = idx + entry.kw.length;
+          if (!hits.some(h => idx < h.end && end > h.start)) {
+            hits.push({ start: idx, end, entry });
+          }
+          from = end;
+        }
+      }
+      if (!hits.length) continue;
+      hits.sort((a, b) => a.start - b.start);
+      const frag = document.createDocumentFragment();
+      let pos = 0;
+      for (const hit of hits) {
+        if (count >= maxMarks) break;
+        if (hit.start > pos) frag.append(document.createTextNode(text.slice(pos, hit.start)));
+        const mark = document.createElement("mark");
+        mark.setAttribute(ATTN_MARK_ATTR, hit.entry.personaId || "1");
+        mark.title = `Sidecar 注意力 · ${hit.entry.name}`;
+        mark.style.backgroundColor = hexToRgba(hit.entry.color, 0.24);
+        mark.style.borderBottom = `2px solid ${hexToRgba(hit.entry.color, 0.78)}`;
+        mark.style.color = "inherit";
+        mark.style.borderRadius = "3px";
+        mark.style.padding = "0 2px";
+        mark.textContent = text.slice(hit.start, hit.end);
+        frag.append(mark);
+        pos = hit.end;
+        count++;
+      }
+      if (pos < text.length) frag.append(document.createTextNode(text.slice(pos)));
+      textNode.parentNode?.replaceChild(frag, textNode);
+    }
+    return { ok: true, count };
+  }
+
   function retire() {
     if (retired) return;
     retired = true;
     isWhitelisted = false;
+    clearAttentionHighlights();
     stopObserving();
     document.removeEventListener("mouseup", onMouseUp);
     document.removeEventListener("click", onDocumentClick, true);
@@ -492,6 +598,20 @@
       } else {
         sendResponse({ok:false, reason:"未找到主帖正文。"});
       }
+      return true;
+    }
+    if (msg.type === "HIGHLIGHT_ATTENTION") {
+      if (!msg.enabled) {
+        clearAttentionHighlights();
+        sendResponse({ ok: true, count: 0 });
+      } else {
+        sendResponse(applyAttentionHighlights(msg.items || []));
+      }
+      return true;
+    }
+    if (msg.type === "CLEAR_ATTENTION_HIGHLIGHTS") {
+      clearAttentionHighlights();
+      sendResponse({ ok: true });
       return true;
     }
     return false;

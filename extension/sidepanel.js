@@ -37,6 +37,196 @@ let running = 0;
 let pendingReading = null, loadingContext = false;
 let tabSequence = 0, autoTimer, ready = false, settingsOpen = false;
 let sitePromptTemplate = "";
+const PERSONA_PALETTE = ["#3b82f6", "#8b5cf6", "#f59e0b", "#ec4899", "#10b981", "#06b6d4"];
+let pageAttentionEnabled = true;
+let currentAttentionItems = [];
+let activeCompanionId = "";
+let hoveredCompanionId = "";
+let summonMenuOpen = false;
+
+function hexToRgba(hex, alpha) {
+  const m = /^#?([0-9a-f]{6})$/i.exec((hex || "").trim());
+  if (!m) return `rgba(59, 130, 246, ${alpha})`;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+function personaColor(persona, fallbackIdx = 0) {
+  if (persona?.color && /^#[0-9a-f]{6}$/i.test(persona.color.trim())) return persona.color.trim();
+  const idx = personas?.findIndex(p => p.id === persona?.id);
+  const slot = idx >= 0 ? idx : fallbackIdx;
+  return PERSONA_PALETTE[slot % PERSONA_PALETTE.length];
+}
+function personaDisplayName(persona) {
+  if (!persona) return "我的分身";
+  const isSelf = persona.role === "self" || persona.id === "me";
+  if (!isSelf) return persona.name || persona.id || "";
+  let trait = (persona.tagline || persona.summary || "").trim();
+  if (!trait) {
+    const raw = (persona.name || "").trim();
+    const paren = raw.match(/[（(]([^）)]+)[）)]/);
+    if (paren?.[1]) trait = paren[1].trim();
+    else trait = raw.replace(/^我的分身[·・\s]*/, "").replace(/^我[·・\s]*/, "").trim();
+  }
+  return trait ? `我的分身·${trait}` : "我的分身";
+}
+function personaShortName(persona) {
+  if (!persona) return "分身";
+  if (persona.role === "self" || persona.id === "me") return "我的分身";
+  return (persona.referenceFigure || persona.name?.split("·").pop() || persona.name || persona.id || "").trim();
+}
+function personaTabName(persona) {
+  if (!persona) return "参谋";
+  if (persona.role === "self" || persona.id === "me") return "我的分身";
+  const raw = personaShortName(persona);
+  if (/musk/i.test(raw)) return "Musk";
+  if (/naval/i.test(raw)) return "Naval";
+  if (raw.includes("芒格")) return "芒格";
+  if (raw.includes("蔡康永")) return "蔡康永";
+  if (raw.includes("罗翔")) return "罗翔";
+  const tail = raw.split(/[·・]/).pop().trim();
+  if (/^[A-Za-z][A-Za-z\s.-]+$/.test(tail) && tail.length > 8) {
+    const parts = tail.split(/\s+/).filter(Boolean);
+    return parts[parts.length - 1] || tail.slice(0, 7);
+  }
+  return tail.length > 6 ? tail.slice(0, 6) : tail;
+}
+function filterVerbatimKeywords(list, sourceText) {
+  if (!Array.isArray(list) || !sourceText) return [];
+  const hay = sourceText.toLowerCase();
+  const seen = new Set();
+  const out = [];
+  for (const raw of list) {
+    const kw = typeof raw === "string" ? raw.trim() : "";
+    if (kw.length < 2) continue;
+    const key = kw.toLowerCase();
+    if (seen.has(key) || !hay.includes(key)) continue;
+    seen.add(key);
+    out.push(kw);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+function renderHighlightedText(el, text, items) {
+  if (!el) return;
+  const active = (items || []).filter(it => it.keywords?.length);
+  if (!text || !active.length) {
+    el.textContent = text || "";
+    return;
+  }
+  const lower = text.toLowerCase();
+  const hits = [];
+  for (const it of active) {
+    const sortedKws = [...it.keywords].sort((a, b) => b.length - a.length);
+    for (const kw of sortedKws) {
+      const kwLower = kw.toLowerCase();
+      let from = 0;
+      while (from < lower.length) {
+        const idx = lower.indexOf(kwLower, from);
+        if (idx === -1) break;
+        const end = idx + kw.length;
+        const exact = hits.find(h => h.start === idx && h.end === end);
+        if (exact) {
+          if (!exact.names.includes(it.shortName)) exact.names.push(it.shortName);
+        } else if (!hits.some(h => idx < h.end && end > h.start)) {
+          hits.push({ start: idx, end, color: it.color, names: [it.shortName] });
+        }
+        from = end;
+      }
+    }
+  }
+  if (!hits.length) {
+    el.textContent = text;
+    return;
+  }
+  hits.sort((a, b) => a.start - b.start);
+  const frag = document.createDocumentFragment();
+  let pos = 0;
+  for (const hit of hits) {
+    if (hit.start > pos) frag.append(document.createTextNode(text.slice(pos, hit.start)));
+    const mark = document.createElement("mark");
+    mark.className = "attn-mark";
+    mark.style.setProperty("--attn-bg", hexToRgba(hit.color, 0.24));
+    mark.style.setProperty("--attn-border", hexToRgba(hit.color, 0.78));
+    mark.title = `${hit.names.join("、")} · 注意力关键词`;
+    mark.textContent = text.slice(hit.start, hit.end);
+    frag.append(mark);
+    pos = hit.end;
+  }
+  if (pos < text.length) frag.append(document.createTextNode(text.slice(pos)));
+  el.replaceChildren(frag);
+}
+function syncWebpageAttention(items) {
+  if (!tabId || !/^https?:/.test(pageUrl || "")) return;
+  const visible = (items || []).filter(it => it.keywords?.length);
+  const enabled = pageAttentionEnabled && visible.length > 0;
+  chrome.tabs.sendMessage(tabId, { type: "HIGHLIGHT_ATTENTION", enabled, items: visible }).catch(() => {});
+}
+function updatePageAttentionBtn(items) {
+  const btn = $("pageAttentionBtn");
+  if (!btn) return;
+  const hasAny = Array.isArray(items) && items.length > 0;
+  btn.classList.toggle("hidden", !hasAny);
+  if (!hasAny) return;
+  btn.classList.toggle("active", pageAttentionEnabled);
+  btn.textContent = pageAttentionEnabled ? "标注" : "标注 关";
+  btn.title = pageAttentionEnabled
+    ? "网页注意力标注已开启（点击关闭）"
+    : "网页注意力标注已关闭（点击开启）";
+}
+function applyContextHighlights() {
+  const body = $("ctxText");
+  const pop = $("ctxFullPopover");
+  if (pop && fullContextText) renderHighlightedText(pop, fullContextText, currentAttentionItems);
+  if (body) {
+    const displayed = body.dataset.displayedText || fullContextText || body.textContent || "";
+    renderHighlightedText(body, displayed, currentAttentionItems);
+  }
+}
+function collectAttentionItems(card, r) {
+  if (!card || !r) return [];
+  const rawMsg = card.messages?.findLast(m => m.role === "customer")?.text || "";
+  const sourceText = [fullContextText, rawMsg].filter(Boolean).join("\n");
+  if (!sourceText) return [];
+  const mainKws = filterVerbatimKeywords(r.attentionKeywords, sourceText);
+  const selfItem = mainKws.length ? {
+    personaId: card.persona.id,
+    personaName: personaDisplayName(card.persona),
+    shortName: "我的分身",
+    color: personaColor(card.persona, 0),
+    keywords: mainKws
+  } : null;
+
+  let companionItem = null;
+  const reactions = Array.isArray(r.perspectiveReactions) ? r.perspectiveReactions : [];
+  if (reactions.length && isCompanionOpen(true)) {
+    const targetId = hoveredCompanionId || activeCompanionId || reactions[0]?.id;
+    const reaction = reactions.find(row => row?.id === targetId) || reactions[0];
+    if (reaction?.id) {
+      const kws = filterVerbatimKeywords(reaction.attentionKeywords, sourceText);
+      if (kws.length) {
+        const pMeta = personas.find(p => p.id === reaction.id) || { id: reaction.id, name: reaction.name };
+        companionItem = {
+          personaId: reaction.id,
+          personaName: reaction.name || pMeta.name || reaction.id,
+          shortName: personaTabName(pMeta),
+          color: personaColor(pMeta, 1),
+          keywords: kws
+        };
+      }
+    }
+  }
+  if (hoveredCompanionId && companionItem) {
+    return [companionItem, ...(selfItem ? [selfItem] : [])];
+  }
+  return [...(selfItem ? [selfItem] : []), ...(companionItem ? [companionItem] : [])];
+}
+function updateAttentionHighlights(card, r) {
+  if (!isCurrent(card)) return;
+  currentAttentionItems = collectAttentionItems(card, r);
+  updatePageAttentionBtn(currentAttentionItems);
+  applyContextHighlights();
+  syncWebpageAttention(currentAttentionItems);
+}
 
 function buildSiteAdapterPrompt(host, url) {
   const safeHost = (host || "").trim() || "<目标站点域名，如 zhihu.com>";
@@ -95,11 +285,11 @@ function currentSiteAutoMode() {
   }
   return isDeskSite ? (settings?.autoAnalyze ? "auto" : "manual") : "high";
 }
-function isCompanionOpen() {
+function isCompanionOpen(hasReactions = false) {
   if (hostname && typeof settings?.siteCompanionOpen?.[hostname] === "boolean") {
     return settings.siteCompanionOpen[hostname];
   }
-  return !isDeskSite;
+  return hasReactions ? true : !isDeskSite;
 }
 function updateModeUI() {
   const badge = $("envBadge");
@@ -125,21 +315,8 @@ function updateModeUI() {
       badge.textContent = site;
     }
   }
-  const dock = $("companionDock");
-  if (dock) {
-    const pList = personas ? perspectivePersonas(personas.filter(p => p.enabled !== false)) : [];
-    dock.classList.toggle("hidden", !pList.length);
-    const open = isCompanionOpen();
-    $("companionBody")?.classList.toggle("collapsed", !open);
-    $("companionToggleBtn")?.setAttribute("aria-expanded", String(open));
-    if ($("companionChevron")) $("companionChevron").textContent = open ? "▾" : "▸";
-    const chosenCount = pList.length ? selectedPerspectives(pList).length : 0;
-    if ($("companionTitle")) {
-      $("companionTitle").textContent = isDeskSite
-        ? (open ? `商务/多元参谋 · ${chosenCount} 位` : "商务/多元参谋（已折叠）")
-        : `同屏陪逛席 · ${chosenCount} 位视角`;
-    }
-  }
+  const mainCard = [...cards.values()][0];
+  if (mainCard) renderCompanionDock(mainCard, mainCard.result);
 }
 function bindScene() {
   updateModeUI();
@@ -213,14 +390,31 @@ function reset() {
   clearTimeout(autoTimer);
   context = reading = pendingReading = null;
   fullContextText = "";
+  currentAttentionItems = [];
+  activeCompanionId = "";
+  hoveredCompanionId = "";
+  summonMenuOpen = false;
   loadingContext = false;
+  if ($("ctxText")) delete $("ctxText").dataset.displayedText;
   if ($("ctxFullPopover")) $("ctxFullPopover").textContent = "";
+  if ($("ctxPointCount")) {
+    $("ctxPointCount").textContent = "";
+    $("ctxPointCount").classList.add("hidden");
+  }
+  $("pageAttentionBtn")?.classList.add("hidden");
+  $("companionSummonPopover")?.classList.add("hidden");
+  $("companionDock")?.classList.add("hidden");
+  $("analysisControls")?.classList.add("hidden");
+  if (tabId && /^https?:/.test(pageUrl || "")) {
+    chrome.tabs.sendMessage(tabId, { type: "CLEAR_ATTENTION_HIGHLIGHTS" }).catch(() => {});
+  }
   cards.clear();
   $("contextCard").classList.add("hidden");
   $("scanNowBtn").disabled = true;
   $("readBtn").disabled = true;
   $("reactionsContainer").replaceChildren();
   $("companionCards")?.replaceChildren();
+  $("companionTabs")?.replaceChildren();
   $("hooksStrip")?.replaceChildren();
   $("hooksStrip")?.classList.add("hidden");
   updateBgJobs();
@@ -320,7 +514,11 @@ function measureMessage() {
   const overflowing = body.scrollHeight > maxH;
   body.classList.toggle("overflows", overflowing);
   wrap?.classList.toggle("overflows", overflowing);
-  if (!overflowing) return;
+  if (!overflowing) {
+    body.dataset.displayedText = raw;
+    applyContextHighlights();
+    return;
+  }
   const flat = raw.replace(/\s+/g, " ").trim();
   let lo = 8, hi = flat.length, best = flat.slice(0, 24) + " …… " + flat.slice(-16);
   while (lo <= hi) {
@@ -336,7 +534,8 @@ function measureMessage() {
       hi = mid - 1;
     }
   }
-  body.textContent = best;
+  body.dataset.displayedText = best;
+  applyContextHighlights();
 }
 new ResizeObserver(measureMessage).observe($("ctxText"));
 
@@ -368,16 +567,26 @@ function showReading(item) {
   updateModeUI();
 }
 function updateControls() {
+  const bar = $("analysisControls");
   const button = $("scanNowBtn");
+  const hintText = ($("replyHint")?.textContent || "").trim();
   if (pendingReading) {
     button.disabled = loadingContext || !pendingReading.messages.some(m=>m.role === "customer");
     button.textContent = pendingReading.messages.at(-1)?.role === "customer" ? "分析最新消息" : "分析当前对话";
+    bar?.classList.remove("hidden");
     return;
   }
-  const available = [...cards.values()].filter(c=>c.key && !c.loadingCache && !c.busy);
+  const allCards = [...cards.values()];
+  const available = allCards.filter(c=>c.key && !c.loadingCache && !c.busy);
+  const anyBusy = allCards.some(c=>c.busy || c.loadingCache);
+  const allHaveResult = allCards.length > 0 && allCards.every(c=>c.result);
   button.disabled = loadingContext || !available.length;
-  button.textContent = available.some(c=>c.restored) && available.every(c=>c.result)
-    ? "重新分析" : "分析当前对话";
+  button.textContent = "分析当前对话";
+  const showBar = Boolean(hintText) || (Boolean(reading?.ready) && available.length > 0 && !allHaveResult && !anyBusy);
+  bar?.classList.toggle("hidden", !showBar);
+  for (const c of allCards) {
+    if (c.rerunBtn) c.rerunBtn.disabled = Boolean(loadingContext || !c.key || c.loadingCache || c.busy);
+  }
 }
 function knowledgeDomains() {
   return (setup?.selectedDomains?.() || []).filter(d => d.hasKnowledge !== false && (d.files?.length || d.scenes?.length));
@@ -422,51 +631,13 @@ function cardKey(slot, item, scene, persona, messages, cardDomains = []) {
     settings.reasoning, settings.tier, settings.fallbackProvider, settings.remoteModel, settings.baseUrl, messageKey(messages)]);
 }
 function activePerspectives(enabled = personas.filter(p => p.enabled !== false)) {
-  if (!isCompanionOpen()) return [];
-  const pList = perspectivePersonas(enabled);
-  const chosen = new Set(selectedPerspectives(pList));
-  return pList.filter(p => chosen.has(p.id));
-}
-function renderPerspectiveBar(list) {
-  const bar = $("perspectiveBar");
-  if (!bar) return [];
-  if (!list.length) {
-    bar.classList.add("hidden");
-    bar.replaceChildren();
-    return [];
-  }
-  const chosen = new Set(selectedPerspectives(list));
-  bar.replaceChildren(...list.map(p => {
-    const on = chosen.has(p.id);
-    const label = p.category ? `${p.category} · ${p.referenceFigure || p.name.split("·").pop().trim()}` : p.name;
-    const btn = action(label, () => {
-      const next = new Set(selectedPerspectives(list));
-      if (on) {
-        if (next.size > 0) next.delete(p.id);
-      } else {
-        if (next.size >= 3) next.delete(next.values().next().value);
-        next.add(p.id);
-      }
-      settings.perspectiveIds = [...next];
-      chrome.storage.local.set({settings});
-      updateModeUI();
-      renderPerspectiveBar(list);
-      const mainCard = [...cards.values()][0];
-      if (mainCard) ensureCompanionReactions(mainCard);
-    }, "perspective-chip" + (on ? " active" : ""));
-    btn.title = p.evidenceSource || "只读名人视角";
-    return btn;
-  }));
-  bar.classList.remove("hidden");
-  return [...chosen];
+  return perspectivePersonas(enabled);
 }
 function syncCards(manualAnalyze = false) {
   const item = reading;
   const enabled = personas.filter(p=>p.enabled !== false);
   const kDomains = knowledgeDomains();
   const scene = currentScene();
-  const pList = perspectivePersonas(enabled);
-  renderPerspectiveBar(pList);
   const chosenPerspectives = activePerspectives(enabled);
   const sList = selfPersonas(enabled);
   const baseSlot = settings.slots[0] || { id: "slot-0", personaId: sList[0]?.id };
@@ -504,33 +675,42 @@ function syncCards(manualAnalyze = false) {
     card.el = node("section","","persona-card");
     card.el.dataset.persona = persona.id;
     const head = node("div","","persona-head");
+    const headLeftWrap = node("div", "", "persona-title-wrap");
     let headLeft;
     if (!isLens && selfOptions.length > 1) {
       headLeft = node("select");
       headLeft.setAttribute("aria-label","选择数字分身");
-      option(headLeft,selfOptions.map(p=>[p.id,p.name]),persona.id);
+      option(headLeft,selfOptions.map(p=>[p.id,personaDisplayName(p)]),persona.id);
       headLeft.onchange = () => {
         slot.personaId = headLeft.value;
         delete slot.domains;
         chrome.storage.local.set({settings}); syncCards(); scheduleAI();
       };
     } else {
-      headLeft = node("span", persona.name, "persona-title-static");
+      headLeft = node("span", "我的分身", "persona-title-static");
+      headLeft.title = personaDisplayName(persona);
     }
+    card.emotionBadge = node("span", "", "emotion-badge hidden");
+    card.emotionBadge.title = "人设第一反应情绪";
+    headLeftWrap.append(headLeft, card.emotionBadge);
     const right = node("div","","persona-head-right");
     card.status = node("span",key ? "待分析" : "等待消息","role-status");
     card.status.setAttribute("role","status");
-    card.pointCount = node("span","","incoming-point-count hidden");
-    card.pointCount.title = "对方最近一轮提出的独立问题或要点";
+    card.rerunBtn = action("", () => {
+      if (!card.busy && card.key) enqueue(card, "", "", false);
+    }, "rerun-btn");
+    card.rerunBtn.title = "重新分析";
+    card.rerunBtn.setAttribute("aria-label", "重新分析");
+    card.rerunBtn.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65" /><path d="M13.5 2.75v2.75h-2.75" /></svg>';
     if (isLens) {
       const ro = node("span", "只读视角", "tag");
-      right.append(ro, card.status);
+      right.append(ro, card.status, card.rerunBtn);
     } else {
       const boundDom = activeDomain ? kDomains.find(d => d.id === activeDomain) : null;
       if (boundDom) right.append(node("span", boundDom.label, "mounted-domain-tag"));
-      right.append(card.pointCount, card.status);
+      right.append(card.status, card.rerunBtn);
     }
-    head.append(headLeft,right);
+    head.append(headLeftWrap,right);
     card.body = node("div","","persona-body");
     card.el.append(head);
     const unboundKDomains = activeDomain && kDomains.some(d => d.id === activeDomain)
@@ -573,7 +753,8 @@ async function restoreResult(card,manualAnalyze) {
     if (!isCurrent(card) || !result) return;
     card.result = result;
     card.restored = true;
-    card.status.textContent = result.sentParts > 0 ? (result.sentParts < replyParts(result).length ? "继续下一条" : "已全部发出") : "已复用缓存";
+    card.status.textContent = result.sentParts > 0 ? (result.sentParts < replyParts(result).length ? "继续下一条" : "已全部发出") : "";
+    if (card.rerunBtn) card.rerunBtn.title = "重新分析（已复用缓存）";
     render(card,result);
     const item = card.reading;
     if (!item.translation && card.messages.findLast(m=>m.role === "customer")?.text === item.messages.findLast(m=>m.role === "customer")?.text) {
@@ -1019,90 +1200,71 @@ function renderHooks(item, r) {
     strip.replaceChildren();
     return;
   }
-  strip.replaceChildren(...hooks.map(hook => {
+  const details = node("details", "", "hooks-details");
+  details.append(node("summary", `高能评论切口 · ${hooks.length} 条`, "hooks-summary"));
+  const list = node("div", "", "hooks-list");
+  for (const hook of hooks) {
     const box = node("div", "", "hook-pill");
     const head = node("div", "", "hook-head");
     head.append(node("span", `@${hook.author || "评论"}`), node("span", hook.roleLabel || "高能评论", "role-badge"));
     box.append(head);
     if (hook.excerpt) box.append(node("div", hook.excerpt, "hook-excerpt"));
     if (hook.hookZh) box.append(node("div", "可接切口 · " + hook.hookZh, "hook-tip"));
-    return box;
-  }));
+    list.append(box);
+  }
+  details.append(list);
+  strip.replaceChildren(details);
   strip.classList.remove("hidden");
 }
-function renderCompanionCards(item, r) {
-  const container = $("companionCards");
-  if (!container || !isCurrent(item)) return;
-  if (!isCompanionOpen()) {
-    container.replaceChildren();
-    return;
-  }
-  const active = activePerspectives();
-  const byId = new Map((Array.isArray(r?.perspectiveReactions) ? r.perspectiveReactions : []).map(row => [row.id, row]));
-  const reactions = active.map(p => byId.get(p.id)).filter(Boolean);
-  const nodes = reactions.map(reaction => {
-    const pMeta = personas.find(p => p.id === reaction.id);
-    const card = node("section", "", "companion-card");
-    const head = node("div", "", "companion-card-head");
-    head.append(node("span", reaction.name || pMeta?.name || reaction.id, "companion-card-title"));
-    if (pMeta?.category) head.append(node("span", pMeta.category, "tag"));
-    card.append(head);
-    if (reaction.roastZh) card.append(node("p", reaction.roastZh, "companion-roast"));
-    const replyText = (reaction.wouldReplyZh || "").trim();
-    if (replyText && replyText !== "我不回。") {
-      const box = node("div", "", "companion-reply");
-      box.append(node("div", "如果是我，我会回", "companion-reply-label"), node("p", replyText));
-      card.append(box);
-    } else {
-      card.append(node("span", "换我不回 · 划走", "readonly-badge"));
-    }
-    const actions = node("div", "", "companion-actions");
-    const borrowBtn = action("借这角度让我说", () => {
-      if (item.busy) return;
-      const parts = replyParts(r);
-      const prevText = parts.slice(r.sentParts || 0).map(p => p.zh).join("\n\n");
-      const cue = `借鉴「${reaction.name || reaction.id}」的视角切入（${reaction.roastZh || ""}${replyText && replyText !== "我不回。" ? "；参考思路：" + replyText : ""}），保留我自己的语气和分寸，重新拟一句属于我的回复`;
-      const change = eventFor(item, "revision_requested", r, {instruction: cue});
-      enqueue(item, prevText, cue, false, change);
-    }, "btn-pill btn-primary-xs");
-    const saveBtn = action("记入认知库", () => saveInsight(item, {
-      ...r,
-      thoughtZh: reaction.roastZh || r.thoughtZh,
-      insightZh: reaction.insightZh || reaction.roastZh,
-      actionZh: replyText
-    }, saveBtn, reaction.name), "btn-chip");
-    actions.append(borrowBtn, saveBtn);
-    card.append(actions);
-    return card;
-  });
-  if (item.companionBusyIds?.size) {
-    const names = [...item.companionBusyIds].map(id => personas.find(p => p.id === id)?.name || id).join("、");
-    nodes.push(node("div", `正在补充 ${names} 视角…`, "readonly-badge"));
-  }
-  container.replaceChildren(...nodes);
+function closeSummonMenu() {
+  summonMenuOpen = false;
+  $("companionSummonPopover")?.classList.add("hidden");
+  $("companionSummonBtn")?.setAttribute("aria-expanded", "false");
 }
-async function ensureCompanionReactions(card) {
-  if (!card) return;
-  const active = activePerspectives();
-  card.perspectives = active;
-  if (!isCompanionOpen()) {
-    renderCompanionCards(card, card.result);
+function renderSummonPopover(item, r, pList) {
+  const pop = $("companionSummonPopover");
+  const btn = $("companionSummonBtn");
+  if (!pop || !btn) return;
+  const existingIds = new Set((Array.isArray(r?.perspectiveReactions) ? r.perspectiveReactions : []).map(row => row?.id));
+  const remaining = pList.filter(p => !existingIds.has(p.id));
+  btn.classList.toggle("hidden", !remaining.length && !(item?.companionBusyIds?.size));
+  btn.disabled = !remaining.length || Boolean(item?.companionBusyIds?.size);
+  btn.textContent = item?.companionBusyIds?.size ? "…" : "+";
+  if (!remaining.length) {
+    closeSummonMenu();
+    pop.replaceChildren();
     return;
   }
-  if (!card.result) return;
-  const existing = new Set((card.result.perspectiveReactions || []).map(row => row.id));
+  pop.replaceChildren(...remaining.map((p, idx) => {
+    const row = action("", () => {
+      closeSummonMenu();
+      summonCompanion(item, p);
+    }, "summon-item");
+    row.setAttribute("role", "menuitem");
+    const left = node("span", "", "summon-item-left");
+    const dot = node("span", "", "attn-dot");
+    dot.style.setProperty("--attn-color", personaColor(p, idx + 1));
+    left.append(dot, node("span", personaTabName(p)));
+    row.append(left);
+    if (p.category) row.append(node("span", p.category, "summon-item-cat"));
+    row.title = p.name || p.id;
+    return row;
+  }));
+  pop.classList.toggle("hidden", !summonMenuOpen);
+  btn.setAttribute("aria-expanded", String(summonMenuOpen));
+}
+async function summonCompanion(card, persona) {
+  if (!card?.result || !persona?.id) return;
   card.companionBusyIds ??= new Set();
-  const missing = active.filter(p => !existing.has(p.id) && !card.companionBusyIds.has(p.id));
-  renderCompanionCards(card, card.result);
-  if (!missing.length) return;
-  for (const p of missing) card.companionBusyIds.add(p.id);
-  renderCompanionCards(card, card.result);
+  if (card.companionBusyIds.has(persona.id)) return;
+  card.companionBusyIds.add(persona.id);
+  renderCompanionDock(card, card.result);
   try {
     const history = card.deliveryReading?.messages || card.messages;
     const payload = {
       task: "perspectives",
       messages: history.map(({zh, ...m}) => m),
-      perspectives: missing
+      perspectives: [persona]
     };
     if (!card.context?.messages && (card.context?.threadComments?.length || card.context?.aboveComments?.length || card.context?.postAuthor)) {
       payload.pageContext = {
@@ -1119,27 +1281,191 @@ async function ensureCompanionReactions(card) {
       if (row?.id) merged.set(row.id, row);
     }
     card.result.perspectiveReactions = [...merged.values()];
+    activeCompanionId = persona.id;
+    if (hostname && settings?.siteCompanionOpen?.[hostname] === false) {
+      settings.siteCompanionOpen = { ...(settings.siteCompanionOpen || {}), [hostname]: true };
+      await chrome.storage.local.set({settings}).catch(() => {});
+    }
     if (card.cacheKey) {
       await writeResult(chrome.storage.local, card.cacheKey, card.result).catch(() => {});
     }
   } catch (err) {
     if (isCurrent(card)) banner(`补充陪逛视角失败：${err.message}`, true);
   } finally {
-    for (const p of missing) card.companionBusyIds.delete(p.id);
-    if (isCurrent(card)) renderCompanionCards(card, card.result);
+    card.companionBusyIds.delete(persona.id);
+    if (isCurrent(card)) {
+      renderCompanionDock(card, card.result);
+      updateAttentionHighlights(card, card.result);
+    }
   }
+}
+function renderCompanionDock(item, r) {
+  const dock = $("companionDock");
+  const tabsEl = $("companionTabs");
+  const container = $("companionCards");
+  const toggleBtn = $("companionToggleBtn");
+  const bodyEl = $("companionBody");
+  if (!dock || !tabsEl || !container) return;
+  const pList = personas ? perspectivePersonas(personas.filter(p => p.enabled !== false)) : [];
+  if (!pList.length || !item?.result || !isCurrent(item)) {
+    dock.classList.add("hidden");
+    tabsEl.replaceChildren();
+    container.replaceChildren();
+    return;
+  }
+  dock.classList.remove("hidden");
+  const reactions = Array.isArray(r?.perspectiveReactions) ? r.perspectiveReactions.filter(row => row?.id) : [];
+  const busyIds = item.companionBusyIds?.size ? [...item.companionBusyIds] : [];
+  renderSummonPopover(item, r, pList);
+
+  if (!reactions.length && !busyIds.length) {
+    dock.classList.add("quiet");
+    toggleBtn?.classList.add("hidden");
+    bodyEl?.classList.add("collapsed");
+    const quiet = node("span", isDeskSite ? "参谋静默 · 常规会话无需旁白" : "参谋静默 · 常规内容无需旁白", "companion-quiet-label");
+    tabsEl.replaceChildren(quiet);
+    container.replaceChildren();
+    return;
+  }
+
+  dock.classList.remove("quiet");
+  toggleBtn?.classList.remove("hidden");
+  const open = isCompanionOpen(true);
+  bodyEl?.classList.toggle("collapsed", !open);
+  toggleBtn?.setAttribute("aria-expanded", String(open));
+  if ($("companionChevron")) $("companionChevron").textContent = open ? "▾" : "▸";
+  if ($("companionTitle")) $("companionTitle").textContent = isDeskSite ? "参谋" : "陪逛";
+
+  if (!reactions.some(row => row.id === activeCompanionId)) {
+    activeCompanionId = reactions[0]?.id || "";
+  }
+
+  const tabNodes = reactions.map((reaction, idx) => {
+    const pMeta = personas.find(p => p.id === reaction.id) || { id: reaction.id, name: reaction.name };
+    const color = personaColor(pMeta, idx + 1);
+    const isActive = reaction.id === activeCompanionId;
+    const tab = action("", async () => {
+      activeCompanionId = reaction.id;
+      if (!isCompanionOpen(true) && hostname) {
+        settings.siteCompanionOpen = { ...(settings.siteCompanionOpen || {}), [hostname]: true };
+        await chrome.storage.local.set({settings}).catch(() => {});
+      }
+      renderCompanionDock(item, r);
+      updateAttentionHighlights(item, r);
+    }, "companion-tab" + (isActive ? " active" : ""));
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(isActive));
+    tab.style.setProperty("--attn-color", color);
+    tab.style.setProperty("--attn-bg", hexToRgba(color, 0.16));
+    tab.style.setProperty("--attn-border", hexToRgba(color, 0.45));
+    tab.title = reaction.name || pMeta.name || reaction.id;
+    const dot = node("span", "", "attn-dot");
+    tab.append(dot, document.createTextNode(personaTabName(pMeta)));
+    tab.addEventListener("mouseenter", () => {
+      hoveredCompanionId = reaction.id;
+      updateAttentionHighlights(item, r);
+    });
+    tab.addEventListener("mouseleave", () => {
+      if (hoveredCompanionId === reaction.id) {
+        hoveredCompanionId = "";
+        updateAttentionHighlights(item, r);
+      }
+    });
+    return tab;
+  });
+  if (busyIds.length) {
+    const names = busyIds.map(id => personaTabName(personas.find(p => p.id === id) || { id })).join("、");
+    tabNodes.push(node("span", `补充 ${names}…`, "readonly-badge"));
+  }
+  tabsEl.replaceChildren(...tabNodes);
+
+  if (!open) {
+    container.replaceChildren();
+    return;
+  }
+  const activeReaction = reactions.find(row => row.id === activeCompanionId) || reactions[0];
+  if (!activeReaction) {
+    container.replaceChildren();
+    return;
+  }
+  const pMeta = personas.find(p => p.id === activeReaction.id) || { id: activeReaction.id, name: activeReaction.name };
+  const color = personaColor(pMeta, 1);
+  const card = node("section", "", "companion-card");
+  const head = node("div", "", "companion-card-head");
+  const headLeft = node("div", "", "companion-head-left");
+  headLeft.title = activeReaction.name || pMeta.name || activeReaction.id;
+  const dot = node("span", "", "attn-dot");
+  dot.style.setProperty("--attn-color", color);
+  headLeft.append(dot);
+  if (pMeta?.category) headLeft.append(node("span", pMeta.category, "tag"));
+  else headLeft.append(node("span", personaTabName(pMeta), "tag"));
+  const emo = (activeReaction.emotionZh || "").trim();
+  if (emo) {
+    const badge = node("span", emo, "emotion-badge");
+    badge.style.setProperty("--attn-bg", hexToRgba(color, 0.16));
+    badge.style.setProperty("--attn-border", hexToRgba(color, 0.40));
+    headLeft.append(badge);
+  }
+  const replyText = (activeReaction.wouldReplyZh || "").trim();
+  const headActions = node("div", "", "companion-head-actions");
+  const borrowBtn = action("借这角度", () => {
+    if (item.busy) return;
+    const parts = replyParts(r);
+    const prevText = parts.slice(r.sentParts || 0).map(p => p.zh).join("\n\n");
+    const cue = `借鉴「${activeReaction.name || activeReaction.id}」的视角切入（${activeReaction.roastZh || ""}${replyText && replyText !== "我不回。" ? "；参考思路：" + replyText : ""}），保留我自己的语气和分寸，重新拟一句属于我的回复`;
+    const change = eventFor(item, "revision_requested", r, {instruction: cue});
+    enqueue(item, prevText, cue, false, change);
+  }, "btn-chip btn-primary-xs");
+  borrowBtn.title = "借这角度让我的分身重写";
+  const saveBtn = action("收藏", () => saveInsight(item, {
+    ...r,
+    thoughtZh: activeReaction.roastZh || r.thoughtZh,
+    insightZh: activeReaction.insightZh || activeReaction.roastZh,
+    actionZh: replyText
+  }, saveBtn, activeReaction.name), "btn-chip");
+  saveBtn.title = "记入认知库";
+  headActions.append(borrowBtn, saveBtn);
+  head.append(headLeft, headActions);
+  card.append(head);
+  if (activeReaction.roastZh) card.append(node("p", activeReaction.roastZh, "companion-roast"));
+  if (replyText && replyText !== "我不回。") {
+    const box = node("div", "", "companion-reply");
+    box.style.setProperty("--attn-border", hexToRgba(color, 0.72));
+    const line = node("p", "");
+    line.append(node("span", "会回：", "companion-reply-label"), document.createTextNode(replyText));
+    box.append(line);
+    card.append(box);
+  } else {
+    card.append(node("span", "换我不回 · 划走", "readonly-badge"));
+  }
+  container.replaceChildren(card);
 }
 function render(item,r) {
   const card = item.body;
-  const counted = Number.isSafeInteger(r.incomingPointCount) && r.incomingPointCount >= 0;
-  item.pointCount.classList.toggle("hidden", !counted);
-  item.pointCount.textContent = counted ? `要点 ${r.incomingPointCount}` : "";
+  const ctxCount = $("ctxPointCount");
+  const counted = Number.isSafeInteger(r.incomingPointCount) && r.incomingPointCount > 0;
+  if (ctxCount) {
+    ctxCount.classList.toggle("hidden", !counted);
+    ctxCount.textContent = counted ? `要点 ${r.incomingPointCount}` : "";
+  }
+  if (item.rerunBtn) {
+    item.rerunBtn.title = item.restored ? "重新分析（已复用缓存）" : "重新分析";
+  }
+  const mainColor = personaColor(item.persona, 0);
+  const mainEmo = (r.emotionZh || "").trim();
+  if (item.emotionBadge) {
+    item.emotionBadge.textContent = mainEmo;
+    item.emotionBadge.classList.toggle("hidden", !mainEmo);
+    item.emotionBadge.style.setProperty("--attn-bg", hexToRgba(mainColor, 0.16));
+    item.emotionBadge.style.setProperty("--attn-border", hexToRgba(mainColor, 0.42));
+  }
   card.replaceChildren();
   const parts = replyParts(r);
   const sent = r.sentParts || 0;
   const multiple = parts.length > 1;
   renderHooks(item, r);
-  renderCompanionCards(item, r);
+  renderCompanionDock(item, r);
+  updateAttentionHighlights(item, r);
 
   if (parts.length) {
     const zone = node("div","","draft-zone");
@@ -1147,17 +1473,32 @@ function render(item,r) {
       const block = node("div","",multiple ? "reply-part" : "");
       if (multiple) block.append(node("span",`第 ${index+1} 条` + (index < sent ? " · 已发出" : ""),"tag"));
       block.append(node("p",part.zh,"draft-text"));
-      if (part.target.trim() !== part.zh.trim()) {
-        const target = node("details","","target-details");
-        target.append(node("summary","目标语 · " + (r.languageZh || "原文")),node("p",part.target));
-        block.append(target);
+      const hasTarget = part.target.trim() !== part.zh.trim();
+      let targetPreview = null;
+      let targetToggle = null;
+      if (hasTarget) {
+        targetPreview = node("div", part.target, "target-preview hidden");
+        block.append(targetPreview);
+        const langLabel = r.languageZh || "原文";
+        targetToggle = action(`目标语 · ${langLabel} ▾`, () => {
+          const opening = targetPreview.classList.contains("hidden");
+          targetPreview.classList.toggle("hidden", !opening);
+          targetToggle.textContent = opening ? `收起${langLabel} ▴` : `目标语 · ${langLabel} ▾`;
+        }, "target-toggle");
       }
-      if (index >= sent) {
-        const actions = node("div","","draft-actions");
-        const copyBtn = action(multiple ? "复制此条" : "复制",()=>deliver(item,r,true,index,copyBtn),"btn-pill");
-        const fillBtn = action(multiple ? "填入此条" : "填入回复框",()=>deliver(item,r,false,index,fillBtn),"btn-pill btn-primary-xs");
-        actions.append(copyBtn,fillBtn);
-        block.append(actions);
+      if (index >= sent || targetToggle) {
+        const footer = node("div", "", "draft-footer");
+        const left = node("div", "", "draft-footer-left");
+        if (targetToggle) left.append(targetToggle);
+        footer.append(left);
+        if (index >= sent) {
+          const actions = node("div","","draft-actions");
+          const copyBtn = action(multiple ? "复制此条" : "复制",()=>deliver(item,r,true,index,copyBtn),"btn-pill");
+          const fillBtn = action(multiple ? "填入此条" : "填入回复框",()=>deliver(item,r,false,index,fillBtn),"btn-pill btn-primary-xs");
+          actions.append(copyBtn,fillBtn);
+          footer.append(actions);
+        }
+        block.append(footer);
       }
       zone.append(block);
     }
@@ -1173,6 +1514,7 @@ function render(item,r) {
     const submitRevision = text => {
       const revision = text.trim();
       if (!revision || item.busy || submit.disabled) return;
+      dock.classList.remove("chips-open");
       submit.disabled = true;
       quickBtns.forEach(b => { b.disabled = true; });
       const change = eventFor(item,"revision_requested",r,{instruction:revision});
@@ -1180,11 +1522,12 @@ function render(item,r) {
       notice.classList.remove("hidden");
       enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
     };
-    const chips = node("div","","quick-chips");
+    const chips = node("div","","quick-chips-popover");
     const activeDomainRevisions = (item.domains || []).flatMap(d => domainQuickRevisions.get(d) || []);
     const revisions = [...QUICK_REVISIONS, ...activeDomainRevisions];
     const quickBtns = revisions.map(([label,prompt]) => {
       const btn = action(label,()=>submitRevision(prompt),"quick-chip");
+      btn.addEventListener("mousedown", e => e.preventDefault());
       chips.append(btn);
       return btn;
     });
@@ -1201,12 +1544,49 @@ function render(item,r) {
     notice.setAttribute("role","status");
     item.revisionNotice = notice;
     item.submitRevision = submit;
+
+    let openTimer = null, closeTimer = null, hovering = false;
+    const syncInputClass = () => {
+      const hasText = Boolean(input.value.trim());
+      dock.classList.toggle("has-input", hasText);
+      if (hasText) dock.classList.remove("chips-open");
+    };
+    const openChips = () => {
+      clearTimeout(closeTimer);
+      if (!input.value.trim()) dock.classList.add("chips-open");
+    };
+    const closeChips = () => {
+      clearTimeout(openTimer);
+      clearTimeout(closeTimer);
+      dock.classList.remove("chips-open");
+    };
+    dock.addEventListener("mouseenter", () => {
+      hovering = true;
+      clearTimeout(closeTimer);
+      if (!input.value.trim()) {
+        clearTimeout(openTimer);
+        openTimer = setTimeout(openChips, 140);
+      }
+    });
+    dock.addEventListener("mouseleave", () => {
+      hovering = false;
+      clearTimeout(openTimer);
+      if (document.activeElement !== input) {
+        closeTimer = setTimeout(() => { if (!hovering && document.activeElement !== input) dock.classList.remove("chips-open"); }, 180);
+      }
+    });
+    input.addEventListener("focus", openChips);
+    input.addEventListener("blur", () => {
+      if (!hovering) closeTimer = setTimeout(() => { if (!hovering && document.activeElement !== input) dock.classList.remove("chips-open"); }, 120);
+    });
+    input.addEventListener("input", syncInputClass);
     input.addEventListener("keydown", e => {
+      if (e.key === "Escape") { closeChips(); input.blur(); return; }
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); submitRevision(input.value); }
     });
     form.onsubmit = e => { e.preventDefault(); submitRevision(input.value); };
     form.append(input,submit);
-    dock.append(chips,form,notice);
+    dock.append(form,chips,notice);
     card.append(dock);
   }
 
@@ -1215,21 +1595,32 @@ function render(item,r) {
     ...(parts.length ? [["建议行动",r.actionZh]] : []),
     ["拟回复思路",r.draftZh]
   ].filter(([,body]) => body);
+  const metaFooter = node("div", "", "meta-footer");
+  let thinkingPanel = null;
   if (thinkingRows.length) {
-    const details = node("details","","thinking-details");
-    const preview = (r.actionZh || r.thoughtZh || "").replace(/\s+/g," ").slice(0,26);
-    details.append(node("summary", parts.length && preview ? `思路 · ${preview}${preview.length >= 26 ? "…" : ""}` : "判断与思路"));
+    const preview = (r.actionZh || r.thoughtZh || "").replace(/\s+/g," ").slice(0,22);
+    const collapsedLabel = parts.length && preview ? `▸ 思路 · ${preview}${preview.length >= 22 ? "…" : ""}` : "▸ 判断与思路";
+    const expandedLabel = "▾ 收起思路";
+    thinkingPanel = node("div", "", "thinking-panel hidden");
     const grid = node("div","","thinking-grid");
     for (const [title,body] of thinkingRows) {
       const row = node("div","","thinking-item");
       row.append(node("h3",title),node("p",body));
       grid.append(row);
     }
-    details.append(grid);
-    card.append(details);
+    thinkingPanel.append(grid);
+    const thinkBtn = action(collapsedLabel, () => {
+      const opening = thinkingPanel.classList.contains("hidden");
+      thinkingPanel.classList.toggle("hidden", !opening);
+      thinkBtn.textContent = opening ? expandedLabel : collapsedLabel;
+    }, "thinking-toggle");
+    thinkBtn.title = r.actionZh || r.thoughtZh || "展开判断与思路";
+    metaFooter.append(thinkBtn);
+  } else {
+    metaFooter.append(node("span", "", "thinking-toggle"));
   }
 
-  const feedback = node("div","","calib-row");
+  const metaActions = node("div", "", "meta-actions");
   const likeBtn = action("像我", async () => {
     calibrationLog.unshift({persona:item.persona.name,verdict:"good",context:r.incomingZh,timestamp:new Date().toISOString(),
       reaction:{thought:r.thoughtZh,action:r.actionZh,willReply:!!r.finalZh,reply:r.finalZh}});
@@ -1238,11 +1629,13 @@ function render(item,r) {
     flashButton(likeBtn, "已记 ✓");
     likeBtn.disabled = true;
   }, "btn-chip");
-  const ruleToggle = action("调风格（下句生效）", () => {
+  const ruleToggle = action("调风格", () => {
     ruleForm.classList.toggle("hidden");
     if (!ruleForm.classList.contains("hidden")) ruleInput.focus();
   }, "btn-chip");
-  feedback.append(likeBtn, ruleToggle);
+  ruleToggle.title = "记住长期风格规则（下一句生效）";
+  metaActions.append(likeBtn, ruleToggle);
+  metaFooter.append(metaActions);
 
   const ruleForm = node("form", "", "style-rule-box hidden");
   const ruleInput = node("input", "", "revision-input");
@@ -1275,7 +1668,9 @@ function render(item,r) {
     }
   };
   ruleForm.append(ruleInput, ruleSave);
-  card.append(feedback, ruleForm);
+  card.append(metaFooter);
+  if (thinkingPanel) card.append(thinkingPanel);
+  card.append(ruleForm);
 }
 function providerFields() {
   $("baseUrlGroup").classList.toggle("hidden", $("providerSelect").value === "gemini");
@@ -1307,19 +1702,42 @@ if ($("siteAutoMode")) {
     scheduleAI();
   };
 }
+if ($("pageAttentionBtn")) {
+  $("pageAttentionBtn").onclick = () => {
+    pageAttentionEnabled = !pageAttentionEnabled;
+    updatePageAttentionBtn(currentAttentionItems);
+    syncWebpageAttention(currentAttentionItems);
+  };
+}
 if ($("companionToggleBtn")) {
   $("companionToggleBtn").onclick = async () => {
-    const nextOpen = !isCompanionOpen();
+    const mainCard = [...cards.values()][0];
+    const hasReactions = Boolean(mainCard?.result?.perspectiveReactions?.length);
+    const nextOpen = !isCompanionOpen(hasReactions);
     if (hostname) {
       settings.siteCompanionOpen = { ...(settings.siteCompanionOpen || {}), [hostname]: nextOpen };
       await chrome.storage.local.set({settings});
     }
-    updateModeUI();
-    renderPerspectiveBar(perspectivePersonas(personas.filter(p => p.enabled !== false)));
-    const mainCard = [...cards.values()][0];
-    if (mainCard) ensureCompanionReactions(mainCard);
+    if (mainCard) {
+      renderCompanionDock(mainCard, mainCard.result);
+      updateAttentionHighlights(mainCard, mainCard.result);
+    }
   };
 }
+if ($("companionSummonBtn")) {
+  $("companionSummonBtn").onclick = e => {
+    e.stopPropagation();
+    summonMenuOpen = !summonMenuOpen;
+    $("companionSummonPopover")?.classList.toggle("hidden", !summonMenuOpen);
+    $("companionSummonBtn")?.setAttribute("aria-expanded", String(summonMenuOpen));
+  };
+}
+document.addEventListener("click", e => {
+  if (summonMenuOpen && !$("companionSummonWrap")?.contains(e.target)) closeSummonMenu();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && summonMenuOpen) closeSummonMenu();
+});
 $("backToPostBtn").onclick = async () => {
   if (!tabId) return;
   try {
@@ -1484,8 +1902,15 @@ async function init() {
   dwellMs = stored.dwellMs ?? settings.dwellMs;
 
   const load = file => fetch(chrome.runtime.getURL("config/" + file + ".json")).then(r=>r.json());
+  const loadBundledPersonas = async () => {
+    const files = await load("personas/index");
+    const rows = await Promise.all(files.map(name =>
+      fetch(chrome.runtime.getURL("config/personas/" + name)).then(r => r.json())
+    ));
+    return rows.flatMap(item => Array.isArray(item) ? item : [item]);
+  };
   sitePromptTemplate = await fetch(chrome.runtime.getURL("config/site-adapter-prompt.md")).then(r=>r.text()).catch(()=>"");
-  const bundledPersonas = await load("personas");
+  const bundledPersonas = await loadBundledPersonas();
   basePersonas = stored.personas?.map(saved => ({
     ...bundledPersonas.find(persona => persona.id === saved.id), ...saved
   })) || bundledPersonas;

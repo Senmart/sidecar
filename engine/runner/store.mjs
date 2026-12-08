@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { publicUrl, tidy } from '../../extension/analysis.mjs';
@@ -6,9 +6,9 @@ import { publicUrl, tidy } from '../../extension/analysis.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const SIDECAR_ROOT = resolve(__dirname, '../..');
 export const SCENARIOS_PATH = resolve(SIDECAR_ROOT, 'engine/config/scenarios.json');
-export const PERSONAS_PATH = existsSync(resolve(SIDECAR_ROOT, 'local/personas/personal.json'))
-  ? resolve(SIDECAR_ROOT, 'local/personas/personal.json')
-  : resolve(SIDECAR_ROOT, 'extension/config/personas.json');
+export const LOCAL_PERSONAS_DIR = resolve(SIDECAR_ROOT, 'local/personas');
+export const BUNDLED_PERSONAS_DIR = resolve(SIDECAR_ROOT, 'extension/config/personas');
+export const PERSONAS_PATH = LOCAL_PERSONAS_DIR;
 export const CONTRACTS_PATH = resolve(SIDECAR_ROOT, 'engine/config/contracts.json');
 export const LEADS_PATH = process.env.SIDECAR_LEADS_PATH || resolve(SIDECAR_ROOT, 'local/data/core/leads.json');
 
@@ -27,8 +27,30 @@ export function loadScenarios() {
   return readJson(SCENARIOS_PATH);
 }
 
+function readPersonasDir(dirPath) {
+  if (!existsSync(dirPath)) return [];
+  const files = readdirSync(dirPath)
+    .filter((name) => name.endsWith('.json') && !name.startsWith('.') && name !== 'index.json')
+    .sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+  const list = [];
+  const seen = new Set();
+  for (const name of files) {
+    const raw = readJson(resolve(dirPath, name));
+    const rows = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? [raw] : [];
+    for (const row of rows) {
+      if (row && typeof row.id === 'string' && row.id && !seen.has(row.id)) {
+        seen.add(row.id);
+        list.push(row);
+      }
+    }
+  }
+  return list;
+}
+
 export function loadPersonas() {
-  return readJson(PERSONAS_PATH);
+  const local = readPersonasDir(LOCAL_PERSONAS_DIR);
+  if (local.length) return local;
+  return readPersonasDir(BUNDLED_PERSONAS_DIR);
 }
 
 export function loadLeadsStore(filePath = LEADS_PATH) {

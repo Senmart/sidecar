@@ -47,6 +47,8 @@
             <span id="ctxSource" class="tag"></span>
           </div>
           <div class="context-actions">
+            <span id="ctxPointCount" class="incoming-point-count hidden" title="对方最近一轮提出的独立问题或要点"></span>
+            <button type="button" id="pageAttentionBtn" class="btn-chip hidden" title="在原网页用对应底色标注各人设注意力关键词">标注</button>
             <button type="button" id="backToPostBtn" class="btn-chip hidden">回主帖</button>
             <button type="button" id="translateBtn" class="btn-chip hidden">翻译</button>
           </div>
@@ -84,24 +86,28 @@
         </details>
       </section>
 
-      <div class="analysis-controls">
+      <div id="analysisControls" class="analysis-controls hidden">
         <span id="replyHint" role="status"></span>
         <button type="button" id="scanNowBtn" class="btn-pill btn-primary-xs" disabled>分析当前对话</button>
       </div>
 
-      <div id="hooksStrip" class="hooks-strip hidden" aria-label="高能评论切入点"></div>
       <div id="reactionsContainer" class="reactions-list"></div>
+
+      <div id="hooksStrip" class="hooks-strip hidden" aria-label="高能评论切入点"></div>
 
       <section id="companionDock" class="companion-dock hidden" aria-label="同屏陪逛席">
         <div class="companion-head">
           <button type="button" id="companionToggleBtn" class="companion-toggle" aria-expanded="true">
-            <span id="companionTitle">同屏陪逛席</span>
             <span id="companionChevron" class="companion-chevron" aria-hidden="true">▾</span>
+            <span id="companionTitle">陪逛</span>
           </button>
-          <span class="readonly-badge">只读启发</span>
+          <div id="companionTabs" class="companion-tabs" role="tablist" aria-label="陪逛视角切换"></div>
+          <div id="companionSummonWrap" class="companion-summon-wrap">
+            <button type="button" id="companionSummonBtn" class="companion-summon-btn" title="点名补充其他视角" aria-haspopup="true" aria-expanded="false">+</button>
+            <div id="companionSummonPopover" class="companion-summon-popover hidden" role="menu"></div>
+          </div>
         </div>
         <div id="companionBody" class="companion-body">
-          <div id="perspectiveBar" class="perspective-bar" aria-label="选择同屏陪逛视角"></div>
           <div id="companionCards" class="companion-cards"></div>
         </div>
       </section>
@@ -136,11 +142,11 @@
         <div class="blueprint-modes" aria-label="两种核心工作模式">
           <div class="bp-mode-card">
             <div class="bp-mode-title">模式 1 · 公域同屏陪逛与辅助表达</div>
-            <p class="bp-mode-desc">自动区分博主与路人，点开笔记看图即预热、水评静默；上屏「我的分身」出稿并记住长期风格，下屏「陪逛席」看名人吐槽与示范回法，一键「借这角度让我说」。</p>
+            <p class="bp-mode-desc">自动区分博主与路人，点开笔记看图即预热、水评静默；上屏「我的分身」出稿并记住长期风格，下屏「陪逛席」按话题相关性自动唤起 1–3 位名人视角（常规内容静默），支持单卡标签切换与一键「借这角度」。</p>
           </div>
           <div class="bp-mode-card">
             <div class="bp-mode-title">模式 2 · 私域会话跟进（客服 / IM / 邮件）</div>
-            <p class="bp-mode-desc">完整保留 1 对 1 对话上下文、要点计数、实时话术检索与防串窗填入；日常默认收起陪逛席专注出稿，遇到商务博弈可一键展开参谋。</p>
+            <p class="bp-mode-desc">完整保留 1 对 1 对话上下文、要点计数、实时话术检索与防串窗填入；日常寒暄自动静默保持清爽，遇到商务博弈自动唤起高相关参谋，也可随时点「+」点名补充。</p>
           </div>
         </div>
       </section>
@@ -288,7 +294,7 @@
                 <button type="button" id="importPersonasBtn" class="btn-chip">导入</button>
                 <button type="button" id="exportPersonasBtn" class="btn-chip">模板</button>
               </div>
-              <input type="file" id="importPersonasFile" class="hidden" accept=".json,application/json" />
+              <input type="file" id="importPersonasFile" class="hidden" multiple accept=".json,application/json" />
             </div>
           </div>
         </details>
@@ -344,7 +350,7 @@
           <summary>高级与兼容设置</summary>
           <div class="advanced-body">
             <div class="form-group">
-              <label for="personasJsonInput">人设配置（JSON，与 Sidecar/config/personas.json 同构）</label>
+              <label for="personasJsonInput">人设配置（JSON，与 config/personas/*.json 同构）</label>
               <textarea id="personasJsonInput" rows="7" class="mono"></textarea>
             </div>
 
