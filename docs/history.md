@@ -1,26 +1,57 @@
-# Sidecar 孵化期开发记录
+# Sidecar 版本历史
 
-这里收录 2026-11-21 至 2026-12-07 的 38 次开发提交、两个系列末版快照和 39 个原标签。归档保留原作者、提交时间与标签时间。
-仓库中的历史快照保留经过审查的 Sidecar 源码。
+这里收录独立版、预发布安装包和 2026-11-21 至 2026-12-07 的孵化期开发记录。归档保留原作者和原提交时间，历史链接指向经过审查的 Sidecar 源码。
 
-[当前独立版安装包](https://github.com/Senmart/sidecar/releases/tag/v0.4.1) · [查看孵化期源码](https://github.com/Senmart/sidecar/tree/archive/incubation)
+[全部 Releases](https://github.com/Senmart/sidecar/releases) · [孵化期源码](https://github.com/Senmart/sidecar/tree/archive/incubation)
 
-## Releases
+## 独立版
 
 | 版本 | 内容 |
 | --- | --- |
-| [v0.4.1](https://github.com/Senmart/sidecar/releases/tag/v0.4.1) | 新手引导、领域包和 会话适配 |
+| [v0.4.2-alpha.3](https://github.com/Senmart/sidecar/releases/tag/v0.4.2-alpha.3) | 预发布，含四个 alpha 安装包 |
+| [v0.4.1](https://github.com/Senmart/sidecar/releases/tag/v0.4.1) | 当前稳定版，新手引导、领域包和会话适配 |
 | [v0.4.0](https://github.com/Senmart/sidecar/releases/tag/v0.4.0) | 首个独立安装版本 |
-| [v0.3.22-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.22-alpha.0) | 0.3 系列末版 |
+
+### 0.4.2 alpha 安装包
+
+| 标签 | 安装包 | 对应更新 |
+| --- | --- | --- |
+| [v0.4.2-alpha.0](https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.0) | [扩展 ZIP](https://github.com/Senmart/sidecar/releases/download/v0.4.2-alpha.3/sidecar-extension-v0.4.2-alpha.0.zip) | 多领域人设与视角伴读 |
+| [v0.4.2-alpha.1](https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.1) | [扩展 ZIP](https://github.com/Senmart/sidecar/releases/download/v0.4.2-alpha.3/sidecar-extension-v0.4.2-alpha.1.zip) | 伴读场景与记录调整 |
+| [v0.4.2-alpha.2](https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.2) | [扩展 ZIP](https://github.com/Senmart/sidecar/releases/download/v0.4.2-alpha.3/sidecar-extension-v0.4.2-alpha.2.zip) | 来信要点与生成耗时统计 |
+| [v0.4.2-alpha.3](https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.3) | [扩展 ZIP](https://github.com/Senmart/sidecar/releases/download/v0.4.2-alpha.3/sidecar-extension-v0.4.2-alpha.3.zip) | 领域站点抓取、笔记图片输入及本机引擎源码 |
+
+前 3 项按原扩展快照还原。配套本机伴侣源码见 `alpha.3`。
+
+## 历史预发布
+
+| 版本 | 内容 |
+| --- | --- |
+| [v0.3.22-alpha.1](https://github.com/Senmart/sidecar/releases/tag/v0.3.22-alpha.1) | 0.3 系列末版与归档安装入口 |
+| [v0.3.19-alpha.3](https://github.com/Senmart/sidecar/releases/tag/v0.3.19-alpha.3) | 会话后台分析与场景配置清理 |
+| [v0.3.18-alpha.13](https://github.com/Senmart/sidecar/releases/tag/v0.3.18-alpha.13) | 邮件场景、会话轮次与分析设置 |
+| [v0.3.17-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.17-alpha.0) | 修订与采用记录 |
+| [v0.3.16-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.16-alpha.0) | 双语分段回复 |
+| [v0.3.15-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.15-alpha.0) | 按会话历史缓存分析 |
+| [v0.3.14-alpha.1](https://github.com/Senmart/sidecar/releases/tag/v0.3.14-alpha.1) | 原生侧栏与多人设 |
+| [v0.3.13-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.13-alpha.0) | 本机拟稿与修订 |
+| [v0.3.10-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.10-alpha.0) | 驾驶舱适配测试归档 |
+| [v0.3.3-alpha.0](https://github.com/Senmart/sidecar/releases/tag/v0.3.3-alpha.0) | 多渠道表达内核 |
+| [v0.3.1-alpha.2](https://github.com/Senmart/sidecar/releases/tag/v0.3.1-alpha.2) | 工作区结构与统一版本 |
+| [v0.3.0-alpha.2](https://github.com/Senmart/sidecar/releases/tag/v0.3.0-alpha.2) | 迁入 原项目 单仓 |
 | [v0.2.10-alpha.3](https://github.com/Senmart/sidecar/releases/tag/v0.2.10-alpha.3) | 0.2 系列末版 |
 | [v0.1.3-alpha.1](https://github.com/Senmart/sidecar/releases/tag/v0.1.3-alpha.1) | 0.1 系列末版 |
+| [v0.1.2-alpha.3](https://github.com/Senmart/sidecar/releases/tag/v0.1.2-alpha.3) | 人设配置与快速上手 |
+| [v0.1.1-alpha.2](https://github.com/Senmart/sidecar/releases/tag/v0.1.1-alpha.2) | 页面感知与轻量反应 |
+| [v0.1.0-alpha.2](https://github.com/Senmart/sidecar/releases/tag/v0.1.0-alpha.2) | 独立版引导迭代与归档索引 |
 
-孵化期标签保留原时间。0.1 与 0.2 的末版之间，Sidecar 源码与 v0.1.2-alpha.3 相同。
+孵化期标签保留原提交时间。0.1 与 0.2 的末版之间，Sidecar 源码与 v0.1.2-alpha.3 相同。
 
 ## 逐次提交
 
 | 原提交日期 | Sidecar 标签 | 开发记录 |
 | --- | --- | --- |
+| 2026-12-07 | [v0.3.22-alpha.1](https://github.com/Senmart/sidecar/tree/v0.3.22-alpha.1) | [更新归档分支的安装入口](https://github.com/Senmart/sidecar/commits/v0.3.22-alpha.1) |
 | 2026-12-07 | [v0.3.22-alpha.0](https://github.com/Senmart/sidecar/tree/v0.3.22-alpha.0) | [feat(sidecar): 以 AI 原生习惯重构侧栏布局、话术主次与快捷微调交互](https://github.com/Senmart/sidecar/commits/v0.3.22-alpha.0) |
 | 2026-12-07 | [v0.3.19-alpha.3](https://github.com/Senmart/sidecar/tree/v0.3.19-alpha.3) | [chore(sidecar): 移除已废弃的 extension/config/scenarios.json 并统一单真源](https://github.com/Senmart/sidecar/commits/v0.3.19-alpha.3) |
 | 2026-12-07 | [v0.3.19-alpha.2](https://github.com/Senmart/sidecar/tree/v0.3.19-alpha.2) | [chore(monorepo): 清理驾驶舱与 Sidecar 废弃文件及路由并对齐文档](https://github.com/Senmart/sidecar/commits/v0.3.19-alpha.2) |

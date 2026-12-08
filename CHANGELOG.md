@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.2-alpha.3] - 2026-12-08
+
+- 收拢扩展、运行引擎和本机领域目录，划清代码与本机资料的边界。
+- 本机领域包可配置站点抓取。扩展按规则读取公开网页正文、评论及会话。
+- 笔记分析支持把轮播图片与网页文字提交给所选模型。
+- 打包前校验项目版本、Chrome 更新版本和侧栏展示版本。
+- 四个 alpha 的扩展 ZIP 集中在本版预发布，安装选择与源码范围见[版本历史](docs/history.md#042-alpha-安装包)。
+
+## [0.4.2-alpha.2] - 2026-12-08
+
+- 增加来信要点计数和生成耗时统计，默认本机档位调整为 Sol low ultrafast。
+- 来源为当天留存的扩展快照。
+
+## [0.4.2-alpha.1] - 2026-12-07
+
+- 调整公开交流与视角伴读的场景次序及伴读记录处理。
+- 来源为当天留存的扩展快照。
+
+## [0.4.2-alpha.0] - 2026-12-07
+
+- 人设卡可选择多个领域，新增视角伴读场景及认知卡片入口。
+- 来源为当天留存的扩展快照。
+
 ## [0.4.1] - 2026-12-07
 
 - 首次打开侧栏会展示读取网页、AI 拟稿和人工填入的流程。引导先检查本机伴侣或配置远端 API，再按需添加站点、启用本机领域包或导入资料。
@@ -40,3 +63,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### 2026-11-21（初代雏形落地）
 - 建立 Chrome MV3 陪逛侧栏扩展（`manifest.json`、`background.js`、`content.js`、`analysis.mjs`、`sidepanel.*`），支持白名单站点感知、第一人称反应卡片与一键填入回复框。
 - 确立 `PersonaExpressionSkill` / `TextExpressionCore` 模块解耦契约。
+
+[0.4.2-alpha.0]: https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.0
+[0.4.2-alpha.1]: https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.1
+[0.4.2-alpha.2]: https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.2
+[0.4.2-alpha.3]: https://github.com/Senmart/sidecar/releases/tag/v0.4.2-alpha.3
