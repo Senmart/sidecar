@@ -36,6 +36,16 @@ let running = 0;
 // context tracks the observed page. reading owns the cards the operator is reviewing.
 let pendingReading = null, loadingContext = false;
 let tabSequence = 0, autoTimer, ready = false, settingsOpen = false;
+let sitePromptTemplate = "";
+
+function buildSiteAdapterPrompt(host, url) {
+  const safeHost = (host || "").trim() || "<目标站点域名，如 zhihu.com>";
+  const safeUrl = (url || "").trim() || (host ? `https://${safeHost}` : "<目标页面示例链接>");
+  return (sitePromptTemplate || "")
+    .replaceAll("{{SITE_HOST}}", safeHost)
+    .replaceAll("{{SITE_URL}}", safeUrl)
+    .trim();
+}
 
 function messageKey(rows) {
   return JSON.stringify(rows.map(({zh, ...message}) => message));
@@ -759,6 +769,8 @@ async function refresh() {
   tabId = tab?.id; pageUrl = tab?.url;
   if (changed) { reset(); hostname = ""; }
   $("addWhitelistBtn").classList.add("hidden");
+  $("whitelistGuideCard")?.classList.add("hidden");
+  if ($("liveSitePromptMsg")) $("liveSitePromptMsg").textContent = "";
   if (!tabId || !/^https?:/.test(pageUrl)) {
     activeDomain = undefined; activeSiteLabel = ""; isDeskSite = false; activeAdapter = "web";
     updateModeUI();
@@ -779,6 +791,13 @@ async function refresh() {
     $("sitePill").className = "site-dot " + (status.isWhitelisted ? "ok" : "muted");
     $("sitePill").title = activeSiteLabel;
     $("addWhitelistBtn").classList.toggle("hidden", status.isWhitelisted);
+    const guideCard = $("whitelistGuideCard");
+    if (guideCard) {
+      guideCard.classList.toggle("hidden", status.isWhitelisted);
+      if (!status.isWhitelisted && $("liveSitePromptPreview")) {
+        $("liveSitePromptPreview").textContent = buildSiteAdapterPrompt(hostname, pageUrl);
+      }
+    }
     if (!status.isWhitelisted || (desk && !status.thread)) {
       reset();
       banner(desk ? "点开会话后自动读取。" : `${hostname} 未在白名单中。`);
@@ -1409,6 +1428,15 @@ $("addWhitelistBtn").onclick = async () => {
   settings.whitelist = [...new Set([...settings.whitelist,hostname])];
   await chrome.storage.local.set({settings}); syncSettings(); await refresh();
 };
+if ($("copyLiveSitePromptBtn")) {
+  $("copyLiveSitePromptBtn").onclick = async () => {
+    const prompt = buildSiteAdapterPrompt(hostname, pageUrl);
+    if (!prompt) return;
+    await navigator.clipboard.writeText(prompt);
+    if ($("liveSitePromptMsg")) $("liveSitePromptMsg").textContent = hostname ? "已复制（已填入当前站点）" : "已复制提示词";
+    flashButton($("copyLiveSitePromptBtn"), "已复制");
+  };
+}
 $("exportCalibBtn").onclick = () => {
   const md = calibrationLog.map(c => "### " + c.persona + " · " + c.verdict + "\n" + c.timestamp + "\n" +
     [c.context,c.reaction?.thought,c.reaction?.action,c.reaction?.reply || c.reaction?.forcedReply,c.note].filter(Boolean).join("\n")).join("\n\n");
@@ -1456,6 +1484,7 @@ async function init() {
   dwellMs = stored.dwellMs ?? settings.dwellMs;
 
   const load = file => fetch(chrome.runtime.getURL("config/" + file + ".json")).then(r=>r.json());
+  sitePromptTemplate = await fetch(chrome.runtime.getURL("config/site-adapter-prompt.md")).then(r=>r.text()).catch(()=>"");
   const bundledPersonas = await load("personas");
   basePersonas = stored.personas?.map(saved => ({
     ...bundledPersonas.find(persona => persona.id === saved.id), ...saved
@@ -1473,6 +1502,7 @@ async function init() {
   calibrationLog = stored.calibrationLog || [];
   setup = setupGuide({settings, defaultSites:defaults.whitelist, getPersonas:()=>basePersonas,
     setPersonas:list=>{basePersonas=list; mergeLocalPersonas(localPersonas);}, check:localReady, navigate,
+    getSitePrompt: host => buildSiteAdapterPrompt(host, ""),
     getRemoteConfig:()=>({provider:settings.fallbackProvider, key:remoteToken, baseUrl:settings.baseUrl, model:settings.remoteModel}),
     saveRemoteConfig:async ({provider, key, baseUrl, model})=>{
       const nextBase = baseUrl || defaults.baseUrl;

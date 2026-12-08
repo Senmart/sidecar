@@ -4,12 +4,14 @@
 
 ## 组织约定
 
-- 每个业务独占一个子目录：`local/domains/<domain>/`（该目录由 `.gitignore` 忽略）。
+- `local/domains/xiaohongshu/domain.json` 为项目标配公域适配示例（已纳入版本管理，可直接作为定制新站点的参考）。
+- 其他个人或业务私密领域包（例如公司客服、外贸销售、私域社群、个人站点）独占一个子目录 `local/domains/<domain>/`，默认受 `.gitignore` 严格隔离，不会进入公开仓库或扩展 ZIP。
 - 运行期数据统一落盘至 `local/data/domains/<domain>/`，与通用底座 `local/data/core/sidecar.sqlite3` 物理隔离。
 - 业务插件可提供：
   1. 专属场景定义（注入到 `scenes.json`）
   2. 专属话术参考库或只读查询工具（在 `bridge/` 中挂载）
   3. 专属快捷微调胶囊预设
+- 想快速为新网站生成适配文件，可使用项目内置提示词 [SITE_ADAPTER_PROMPT.md](../../docs/SITE_ADAPTER_PROMPT.md)（或在扩展「加入白名单」引导卡片中一键复制）。
 
 
 ## 站点抓取

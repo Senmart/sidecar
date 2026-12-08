@@ -6,7 +6,7 @@
 
 *上半屏「我的分身」拟稿并实时学习你的说话风格，下半屏「同屏陪逛席」看名人视角吐槽与示范回法，一键「借这角度让我说」。*
 
-[![Version](https://img.shields.io/badge/version-0.4.2--alpha.6-007aff?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.4.2--alpha.7-007aff?style=flat-square)](CHANGELOG.md)
 [![Chrome MV3](https://img.shields.io/badge/Chrome-MV3%20Side%20Panel-4285F4?style=flat-square&logo=googlechrome&logoColor=white)](extension/manifest.json)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B%20Zero--Deps-3776AB?style=flat-square&logo=python&logoColor=white)](engine/bridge/server.py)
 [![License: MIT](https://img.shields.io/badge/License-MIT-28cd41?style=flat-square)](LICENSE)
@@ -76,7 +76,7 @@ flowchart LR
 ```text
 sidecar/
 ├── extension/              # Chrome MV3 扩展（可独立打包分发，零私有硬编码）
-│   ├── config/             # 内置默认分身、5 类名人视角与通用场景
+│   ├── config/             # 内置默认分身、5 类名人视角、通用场景与个人站点定制提示词
 │   ├── sidepanel.*         # 同屏工作台 UI、双模式新手引导与调度逻辑
 │   ├── site-adapters.js    # 通用抓取解释器（博主/路人识别、0ms 水评过滤）
 │   └── content.js          # 开帖预热、驻留高价值自动触发与防串窗填入
@@ -86,11 +86,11 @@ sidecar/
 │   ├── runner/             # 受控自动巡航运行器与脚本
 │   ├── scripts/            # 打包与私有泄露校验脚本（pack-extension.sh）
 │   └── dist/               # 打包输出的纯净扩展 ZIP（.gitignore）
-├── local/                  # 私人隔离区（除 README 外全受 .gitignore 屏蔽）
+├── local/                  # 私人隔离区（标配小红书示例外，其余业务包全受 .gitignore 屏蔽）
 │   ├── personas/           # 个人数字分身与定制视角
-│   ├── domains/            # 业务领域包（话术库、规则、站点抓取配置）
+│   ├── domains/            # 业务领域包（含标配 xiaohongshu/domain.json 示例及私密域）
 │   └── data/               # sidecar.sqlite3、认知卡片与风格规则沉淀
-└── docs/                   # 界面预览、版本历史与工作流文档
+└── docs/                   # 界面预览、版本历史、定制站点提示词与工作流文档
 ```
 
 ---
@@ -116,7 +116,7 @@ sidecar/
 
 ### 3. 日常使用
 
-- 刷新需要陪逛或回复的网页（新站点可点**「加入白名单」**）。
+- 刷新需要陪逛或回复的网页（新站点可点**「加入白名单」**，也可按侧栏引导复制内置提示词让 Agent 生成专属站点适配，详见 [定制个人站点指南](docs/SITE_ADAPTER_PROMPT.md)）。
 - 顶栏右侧下拉可按站点单独切换 **高价值自动 / 开页自动 / 仅手动**。
 - 填入回复框前由你核对并手动发送；需要微调时可直接使用底部快捷胶囊（`更短 / 去追问 / 加致歉 / 柔和点`）或输入一句中文要求重写。
 

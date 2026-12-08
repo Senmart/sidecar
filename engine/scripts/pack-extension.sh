@@ -32,6 +32,7 @@ names = [
     "manifest.json", "content.js", "site-adapters.js", "background.js", "sidepanel.html", "sidepanel.css",
     "sidepanel.js", "setup.mjs", "analysis.mjs", "conversation.mjs", "feedback.mjs", "remote-url.mjs",
     "result-cache.mjs", "generation-stats.mjs", "page-images.mjs", "config/scenes.json", "config/personas.json",
+    "config/site-adapter-prompt.md",
     *(f"icons/sidecar-{size}.png" for size in (16, 32, 48, 128)),
 ]
 files = [source / name for name in names]

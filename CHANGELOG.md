@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.2-alpha.7] - 2026-12-08
+
+- **「加入白名单」定制个人站点新手引导**：在未加白名单页面的「加入白名单」下方及引导页新增 3 步定制引导，支持一键复制带当前站点信息的 Agent 提示词（推荐旗舰模型 · 中等思考强度、`ego lite --headless` 省 token 抓取）。
+- **内置定制提示词打包**：新增 `extension/config/site-adapter-prompt.md`（随扩展 ZIP 打包）与 `docs/SITE_ADAPTER_PROMPT.md` 文档入口。
+- **小红书标配领域包纳管**：更新 `.gitignore` 放行 `local/domains/xiaohongshu/domain.json` 作为项目标配公域适配示例，同时保持 `exampleco` 及其他个人/业务领域包严格隔离。
+
 ## [0.4.2-alpha.6] - 2026-12-08
 
 - **消息预览区重构为 3 行首尾省略 + 悬停 0 延迟浮层展开**：超出 3 行时在中间用 `……` 省略、保留开头与结尾，鼠标悬停或聚焦立即浮层展开全部正文，不推挤下方卡片。

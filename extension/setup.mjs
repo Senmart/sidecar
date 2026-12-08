@@ -46,6 +46,7 @@ export function setupGuide({
   setPersonas,
   getRemoteConfig,
   saveRemoteConfig,
+  getSitePrompt,
   apply,
   check,
   navigate,
@@ -168,6 +169,8 @@ export function setupGuide({
     const importedCount = state.docs.length + Number(Boolean(state.library));
     setText("envPrivacyDesc",
       `当前边界：本机伴侣 ${connected ? "已连" : "未连"} · 启用领域包 ${domainCount} 个 · 浏览器导入资料 ${importedCount} 份。拟稿内容会经本机 Codex 或所配置的远端 API 处理。`);
+    const preview = byId("setupSitePromptPreview");
+    if (preview && getSitePrompt) preview.textContent = getSitePrompt(byId("setupSiteInput")?.value.trim());
   }
   function environment(status, hasKey) {
     connected = Boolean(status);
@@ -243,6 +246,22 @@ export function setupGuide({
     const site = siteHost(input.value.trim());
     settings.whitelist = [...new Set([...settings.whitelist,site])]; input.value = ""; await changed();
   });
+  const setupSiteInput = byId("setupSiteInput");
+  if (setupSiteInput && getSitePrompt) {
+    setupSiteInput.addEventListener("input", () => {
+      const preview = byId("setupSitePromptPreview");
+      if (preview) preview.textContent = getSitePrompt(setupSiteInput.value.trim());
+    });
+  }
+  if (byId("copySetupSitePromptBtn") && getSitePrompt) {
+    handle("copySetupSitePromptBtn", async () => {
+      const host = byId("setupSiteInput")?.value.trim() || "";
+      const prompt = getSitePrompt(host);
+      if (!prompt) return;
+      await navigator.clipboard.writeText(prompt);
+      setText("setupSitePromptMsg", host ? `已复制（目标：${host}）` : "已复制提示词");
+    });
+  }
   for (const kind of ["Lib","Docs","Personas"]) {
     const input = byId("import"+kind+"File");
     handle("import"+kind+"Btn", () => input.click());

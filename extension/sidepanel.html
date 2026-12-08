@@ -63,6 +63,27 @@
 
       <div id="statusBanner" class="banner hidden" role="status"></div>
 
+      <section id="whitelistGuideCard" class="card whitelist-guide hidden" aria-label="定制个人站点新手引导">
+        <div class="settings-row">
+          <h2>定制个人站点适配</h2>
+          <span class="step-pill optional">新手引导</span>
+        </div>
+        <p class="muted-copy">点「加入白名单」即可先用通用读取与划词；若希望像标配小红书一样精准识别正文、评论、博主/路人或私域会话，可让你的 Agent 自动生成站点适配文件：</p>
+        <ol class="guide-steps">
+          <li><strong>让 Agent 读架构</strong>：发送下方提示词给你的 Coding Agent（推荐<strong>旗舰模型 · 中等思考强度</strong>），自动对照 Sidecar 架构与标配小红书示例。</li>
+          <li><strong>无头抓取 DOM（可选，省 Token）</strong>：使用 <code>ego lite --headless</code> 模式抓取目标网页结构。</li>
+          <li><strong>生成并启用</strong>：产出 <code>local/domains/&lt;站点&gt;/domain.json</code> 站点适配文件，在引导页勾选启用（个人站点自动隔离不入公开仓）。</li>
+        </ol>
+        <div class="guide-actions">
+          <button type="button" id="copyLiveSitePromptBtn" class="btn-pill btn-primary-xs">复制定制提示词</button>
+          <span id="liveSitePromptMsg" class="config-msg" role="status"></span>
+        </div>
+        <details id="livePromptDetails" class="setup-optional-import">
+          <summary>查看提示词</summary>
+          <pre id="liveSitePromptPreview" class="prompt-preview mono"></pre>
+        </details>
+      </section>
+
       <div class="analysis-controls">
         <span id="replyHint" role="status"></span>
         <button type="button" id="scanNowBtn" class="btn-pill btn-primary-xs" disabled>分析当前对话</button>
@@ -214,6 +235,22 @@
           <input type="text" id="setupSiteInput" class="revision-input" placeholder="添加域名，如 zhihu.com" aria-label="添加白名单域名" />
           <button type="button" id="setupSiteAddBtn" class="btn-pill revision-submit">添加</button>
         </div>
+
+        <details id="setupCustomSiteDetails" class="setup-optional-import">
+          <summary>新手引导：如何用 Agent 定制个人站点适配</summary>
+          <div class="guide-body">
+            <ol class="guide-steps">
+              <li><strong>让 Agent 读架构</strong>：推荐<strong>旗舰模型 · 中等思考强度</strong>，对照 Sidecar 架构与标配小红书示例生成。</li>
+              <li><strong>无头抓取 DOM（可选，省 Token）</strong>：使用 <code>ego lite --headless</code> 抓取目标网页结构。</li>
+              <li><strong>生成并启用</strong>：产出 <code>local/domains/&lt;站点&gt;/domain.json</code> 并在上方「本机领域包」勾选启用（自动隔离不入公开仓）。</li>
+            </ol>
+            <div class="guide-actions">
+              <button type="button" id="copySetupSitePromptBtn" class="btn-pill btn-primary-xs">复制定制提示词</button>
+              <span id="setupSitePromptMsg" class="config-msg" role="status"></span>
+            </div>
+            <pre id="setupSitePromptPreview" class="prompt-preview mono"></pre>
+          </div>
+        </details>
 
         <details class="setup-optional-import">
           <summary>可选：手动导入临时资料包或人设 JSON</summary>
