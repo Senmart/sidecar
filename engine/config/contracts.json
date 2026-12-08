@@ -1,0 +1,106 @@
+{
+  "version": "1.1",
+  "description": "Sidecar 模块间解耦接口契约：纯文本表达内核（核心 Skill）、自动找线索（核心功能）、陪逛侧边栏（辅助插件）严格通过以下 JSON 契约对接。",
+  "interfaces": {
+    "TextExpressionCore": {
+      "role": "纯文本表达内核（apps/sidecar/core/，免微调：L1 人设 + 话题世界书 + 真实语料 Few-shot + 联系人节点 + 去 AI 腔后处理）",
+      "channels": {
+        "comment": "public_short (公域评论区短回复，允许沉默)",
+        "im": "private_session (私域 IM 即时会话，支持联系人记忆与自然拆句)",
+        "email": "private_session (私域异步邮件，支持联系人记忆与事项交付)",
+        "article": "longform_expression (单向长文表达，连贯散文段落)"
+      },
+      "input": {
+        "channel": "comment | im | email | article",
+        "text": "string",
+        "title": "string (optional)",
+        "author": "string (optional)",
+        "history": "string (optional)",
+        "goal": "string (optional)",
+        "contactQuery": "string (optional, private_session only)",
+        "personaId": "string (default: me)",
+        "dryRun": "boolean (optional)"
+      },
+      "output": {
+        "channel": "comment | im | email | article",
+        "mode": "public_short | private_session | longform_expression",
+        "thought": "string",
+        "action": "string",
+        "willReply": "boolean",
+        "reply": "string (后处理后的纯文本正文)",
+        "bubbles": "Array<string> (IM 场景拆分后的自然短句列表)",
+        "forcedReply": "string",
+        "warnings": "Array<string> (命中 AI 套话或字数偏长提醒)"
+      }
+    },
+    "SidecarPanelReply": {
+      "input": {
+        "persona.replyInstructions": "可选纯文本，由所选人设 skill 提供分段表达要求"
+      },
+      "output": {
+        "replyParts": [{"zh":"第一个独立消息的中文正文","target":"该消息的目标语正文"}],
+        "compatibility": "数组顺序即消息顺序；缺省或空数组时沿用 finalZh 和 targetText 的单条正文。"
+      }
+    },
+    "PersonaExpressionSkill": {
+      "role": "核心 Skill（自然表达人设）",
+      "input": {
+        "context": {
+          "site": "xiaohongshu | bilibili | x | other",
+          "url": "string",
+          "title": "string",
+          "author": "string",
+          "authorUrl": "string (optional)",
+          "parentText": "string (optional)",
+          "text": "string"
+        },
+        "personas": "Array<PersonaConfig from config/personas.json>"
+      },
+      "output": {
+        "reactions": [
+          {
+            "persona": "string",
+            "thought": "string (第一人称内心独白与行动冲动)",
+            "action": "string (第一人称互动选择，允许划走/不回)",
+            "willReply": "boolean",
+            "reply": "string (自然选择回复时的推荐回复)",
+            "forcedReply": "string (选择不回时的『若必须回复』备选)"
+          }
+        ]
+      }
+    },
+    "LeadRecord": {
+      "role": "核心功能（ego-lite 自动找线索输出，写入 data/leads.json）",
+      "schema": {
+        "id": "string",
+        "status": "pending_review | approved | contacted | skipped",
+        "profileId": "string (from config/scenarios.json targetProfiles)",
+        "site": "string",
+        "postUrl": "string",
+        "author": "string",
+        "authorUrl": "string",
+        "excerpt": "string",
+        "score": "number (0-100)",
+        "reason": "string",
+        "extracted": "Record<string, string>",
+        "recommendedReply": "string (由核心 Skill 自然表达人设生成)",
+        "createdAt": "ISO-8601 string",
+        "contactedAt": "ISO-8601 string | null"
+      }
+    },
+    "OutreachTask": {
+      "role": "可选模块（ego-lite 自动触达输入，消费 LeadRecord）",
+      "schema": {
+        "leadId": "string",
+        "targetUrl": "string",
+        "channel": "like | comment | dm",
+        "content": "string (取自 LeadRecord.recommendedReply)",
+        "guardrails": {
+          "maxActionsPerRun": 5,
+          "delaySecRange": [6, 14],
+          "cooldownDaysPerAuthor": 30
+        }
+      }
+    }
+  }
+}

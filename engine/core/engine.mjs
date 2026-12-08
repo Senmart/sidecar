@@ -1,4 +1,4 @@
-import { endpointFor, tidy } from '../extension/analysis.mjs';
+import { endpointFor, tidy } from '../../extension/analysis.mjs';
 import {
   findContactNode,
   loadAllMemory,

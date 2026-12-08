@@ -55,24 +55,35 @@ export function setupGuide({
   let connected = false;
   let pending = Promise.resolve();
 
-  function selectedDomains() { return inventory.filter(d => Object.hasOwn(state.domains, d.id)); }
+  function chosenDomain(domain) {
+    if (Object.hasOwn(state.domains, domain.id)) return state.domains[domain.id];
+    const sites = domain.sites.filter(site => site.activation === "whitelist").map(site => site.origin);
+    return sites.length ? {files:[],sites} : null;
+  }
+  function selectedDomains() { return inventory.filter(chosenDomain); }
   function adapters() {
-    return selectedDomains().flatMap(d => d.sites.filter(s => state.domains[d.id].sites.includes(s.origin))
+    return selectedDomains().flatMap(d => d.sites.filter(s => chosenDomain(d).sites.includes(s.origin))
       .map(site => ({...site,domain:d.id})));
   }
-  async function reconcile() {
-    if (!connected) return;
-    const next = adapters();
-    const stored = await chrome.storage.local.get("siteAdapters");
-    if (JSON.stringify(stored.siteAdapters || []) !== JSON.stringify(next)) {
-      await chrome.storage.local.set({siteAdapters:next});
-    }
+  function write(values) {
+    pending = pending.catch(()=>{}).then(() => chrome.storage.local.set(values));
+    return pending;
+  }
+  function reconcile() {
+    if (!connected) return pending;
+    pending = pending.catch(()=>{}).then(async () => {
+      const next = adapters();
+      const stored = await chrome.storage.local.get("siteAdapters");
+      if (JSON.stringify(stored.siteAdapters || []) !== JSON.stringify(next)) {
+        await chrome.storage.local.set({siteAdapters:next});
+      }
+    });
+    return pending;
   }
   function save() {
     const values = structuredClone({setupState:state, settings, personas:getPersonas()});
     if (connected) values.siteAdapters = adapters();
-    pending = pending.catch(()=>{}).then(() => chrome.storage.local.set(values));
-    return pending;
+    return write(values);
   }
   async function changed() {
     state.revision = crypto.randomUUID();
@@ -97,11 +108,11 @@ export function setupGuide({
     card.classList.toggle("hidden", !visible);
     if (!visible) return;
     for (const d of inventory) {
-      const chosen = state.domains[d.id];
+      const chosen = chosenDomain(d);
       const pathHint = d.dirPath ? `所在文件夹：${d.dirPath}` : "";
       list.append(checkbox(d.label, Boolean(chosen), async on => {
         if (on) state.domains[d.id] = {files:[...d.files],sites:d.sites.map(s => s.origin)};
-        else delete state.domains[d.id];
+        else state.domains[d.id] = null;
         await changed();
       }, "domain-check-item", pathHint));
       if (!chosen) continue;
@@ -113,6 +124,7 @@ export function setupGuide({
         for (const f of d.files) {
           const role = d.fileRoles?.[f] || (f.endsWith(".pdf") ? "PDF 附件资料" : "参考文档");
           list.append(checkbox(f, chosen.files.includes(f), async on => {
+            state.domains[d.id] = chosen;
             chosen.files = chosen.files.filter(v => v !== f);
             if (on) chosen.files.push(f);
             await changed();
@@ -122,10 +134,11 @@ export function setupGuide({
       if (d.sites.length) {
         const groupLabel = document.createElement("div");
         groupLabel.className = "domain-group-label";
-        groupLabel.textContent = "精准站点适配（读写会话与精准填框）";
+        groupLabel.textContent = "站点适配（网页正文或会话）";
         list.append(groupLabel);
         for (const s of d.sites) {
           list.append(checkbox(s.label, chosen.sites.includes(s.origin), async on => {
+            state.domains[d.id] = chosen;
             chosen.sites = chosen.sites.filter(v => v !== s.origin);
             if (on) chosen.sites.push(s.origin);
             await changed();
@@ -151,7 +164,7 @@ export function setupGuide({
     setText("importPersonasStatus", state.personaFile || "使用内置 "+getPersonas().length+" 个人设");
     byId("clearLibBtn").classList.toggle("hidden", !state.library);
     byId("clearDocsBtn").classList.toggle("hidden", !state.docs.length);
-    const domainCount = Object.keys(state.domains).length;
+    const domainCount = connected ? selectedDomains().length : Object.values(state.domains).filter(Boolean).length;
     const importedCount = state.docs.length + Number(Boolean(state.library));
     setText("envPrivacyDesc",
       `当前边界：本机伴侣 ${connected ? "已连" : "未连"} · 启用领域包 ${domainCount} 个 · 浏览器导入资料 ${importedCount} 份。拟稿内容会经本机 Codex 或所配置的远端 API 处理。`);

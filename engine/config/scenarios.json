@@ -1,0 +1,72 @@
+{
+  "architecture": {
+    "coreSkill": {
+      "id": "persona-expression",
+      "name": "自然表达人设（核心 Skill）",
+      "source": "config/personas.json",
+      "responsibility": "只负责接收标准化网页上下文，输出严格第一人称三行反应与推荐回复，不耦合任何采集或发送逻辑。"
+    },
+    "coreCapability": {
+      "id": "ego-lead-finder",
+      "name": "自动找线索（核心功能 · ego-lite）",
+      "responsibility": "由 ego(lite) 自动搜索、拟人滑动并按目标画像筛选，调用核心 Skill 生成推荐回复，暂存至 data/leads.json（pending_review）。",
+      "optionalExtension": {
+        "id": "ego-auto-outreach",
+        "name": "自动触达（可选模块 · ego-lite）",
+        "responsibility": "仅在显式开启时消费 data/leads.json 中的推荐回复，按频控上限执行自动回复并标记 contacted。"
+      }
+    },
+    "companionPlugin": {
+      "id": "sidecar-extension",
+      "name": "陪逛插件（辅助插件）",
+      "responsibility": "白名单站点自动感知当前内容，调用核心 Skill 展示人设反应与推荐回复，支持一键填入回复框和人设校准，不含线索抓取与自动触达代码。"
+    }
+  },
+  "leadFinderDefaults": {
+    "maxItems": 20,
+    "minScore": 75,
+    "delaySecRange": [4, 9]
+  },
+  "autoOutreachDefaults": {
+    "enabled": false,
+    "maxActions": 5,
+    "minScore": 80,
+    "delaySecRange": [6, 14],
+    "cooldownDaysPerAuthor": 30
+  },
+  "activeTargetProfileId": "xhs-young-peer",
+  "targetProfiles": [
+    {
+      "id": "xhs-young-peer",
+      "name": "小红书 · 认识同频小孩（主动意愿筛选）",
+      "platform": "xiaohongshu",
+      "criteria": "比我小的学生或刚起步的年轻探索者，真实分享折腾经历、好奇心或具体困惑，评论区表现出真诚交流意愿；排除引流营销号、伸手党与纯情绪宣泄。",
+      "extractFields": ["年龄或阶段线索", "在折腾的具体事", "主动互动信号", "可切入细节"],
+      "actionPolicy": "只递半步平实评论或轻钩子（2-3句，最多带1个具体问题）；对方主动接话追问才进入双向聊天，冷淡或3天未回静默归档，零单向维护。"
+    },
+    {
+      "id": "xhs-lead",
+      "name": "小红书 · 找客户/商机线索",
+      "platform": "xiaohongshu",
+      "criteria": "作者或评论者流露出明确痛点、正在寻找解决方案或服务商，或分享真实一线业务与产品使用体验；排除纯广告号、矩阵搬运号和纯情绪宣泄。",
+      "extractFields": ["痛点或需求", "所在行业/场景", "意向信号", "城市/规模线索"],
+      "actionPolicy": "命中后暂存线索库；高分优先点赞并留一句有信息增量的短评论切入，绝不硬广。"
+    },
+    {
+      "id": "xhs-partner",
+      "name": "小红书 · 找合作伙伴（按品类自定义）",
+      "platform": "xiaohongshu",
+      "criteria": "在笔记或评论区表现出具体品类经验、线下渠道、供应链或运营能力，且流露交流或合作意愿的真实个人或商家。",
+      "extractFields": ["品类/行业", "手头资源或角色", "痛点/诉求", "地区线索"],
+      "actionPolicy": "命中后暂存线索库；从专业细节切入评论，确认有正向回复后再转私信深聊。"
+    },
+    {
+      "id": "xhs-dating",
+      "name": "小红书 · 找对象/同频观察",
+      "platform": "xiaohongshu",
+      "criteria": "表达真实、有独立生活节奏与好奇心、审美或三观细节自然流露的普通人；排除过度营销、模板化人设或纯情绪输出型账号。",
+      "extractFields": ["城市线索", "生活习惯与热爱", "表达质感", "可切入细节"],
+      "actionPolicy": "宁缺毋滥；命中后暂存线索库，仅在有真实共鸣细节时手动轻回复。"
+    }
+  ]
+}

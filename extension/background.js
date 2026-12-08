@@ -36,14 +36,18 @@ function parseJsonLoose(raw) {
   return JSON.parse(cleaned);
 }
 
-async function callGemini(prompt, settings) {
+async function callGemini(prompt, settings, images) {
+  const parts = [{text:prompt}, ...images.map(url => {
+    const comma = url.indexOf(",");
+    return {inlineData:{mimeType:url.slice(5, url.indexOf(";")), data:url.slice(comma + 1)}};
+  })];
   const model = settings.remoteModel || "gemini-2.5-flash";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const res = await fetch(url, {
     method: "POST", redirect:"error", signal:AbortSignal.timeout(110000),
     headers: { "Content-Type": "application/json", "x-goog-api-key": settings.remoteToken },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
+      contents: [{ parts }],
       generationConfig: { temperature: 0.7, responseMimeType: "application/json" }
     })
   });
@@ -52,7 +56,9 @@ async function callGemini(prompt, settings) {
   return parseJsonLoose(data?.candidates?.[0]?.content?.parts?.[0]?.text || "");
 }
 
-async function callOpenAI(prompt, settings) {
+async function callOpenAI(prompt, settings, images) {
+  const content = images.length ? [{type:"text", text:prompt}, ...images.map(url =>
+    ({type:"image_url", image_url:{url, detail:"high"}}))] : prompt;
   const base = validateBaseUrl(settings.baseUrl || "https://api.openai.com/v1");
   const res = await fetch(`${base}/chat/completions`, {
     method: "POST", redirect:"error", signal:AbortSignal.timeout(110000),
@@ -76,15 +82,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "REMOTE_ANALYZE") {
     (async () => {
       try {
-        const { settings, conversation } = msg.payload;
+        const { settings, conversation, images = [] } = msg.payload;
         if (!settings.remoteToken) {
           sendResponse({ ok: false, needsConfig: true, error: "未检测到本机 Codex 伴侣，请在设置中填写访问密钥或启动 python3 engine/bridge/server.py。" });
           return;
         }
         const prompt = buildPersonaPrompt(conversation);
         const data = settings.fallbackProvider === "gemini"
-          ? await callGemini(prompt, settings)
-          : await callOpenAI(prompt, settings);
+          ? await callGemini(prompt, settings, images)
+          : await callOpenAI(prompt, settings, images);
         if (conversation.task !== "translate" && !(Number.isSafeInteger(data?.incomingPointCount) && data.incomingPointCount >= 0)) {
           throw new Error("远端未返回有效的来信要点数，请重新分析。");
         }

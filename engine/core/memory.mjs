@@ -3,8 +3,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-export const SIDECAR_ROOT = resolve(__dirname, '..');
-export const DEFAULT_DATA_DIR = resolve(process.env.SIDECAR_DATA_DIR || resolve(SIDECAR_ROOT, 'data'), 'core');
+export const SIDECAR_ROOT = resolve(__dirname, '../..');
+export const DEFAULT_DATA_DIR = resolve(process.env.SIDECAR_DATA_DIR || resolve(SIDECAR_ROOT, 'local/data'), 'core');
 
 export function getMemoryPaths(baseDir = DEFAULT_DATA_DIR) {
   return {

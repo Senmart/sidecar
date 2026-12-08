@@ -8,18 +8,22 @@
   let isWhitelisted = false;
   let siteAdapters = [];
   let desk = null;
+  let web = null;
   let deskTimer;
   let retired = false;
   function configureSite() {
     if (!contextActive()) return;
-    desk = globalThis.sidecarDesk?.match(siteAdapters);
+    desk = globalThis.sidecarSites.conversation(siteAdapters);
+    web = globalThis.sidecarSites.web(siteAdapters);
     isWhitelisted = Boolean(desk) || matchesWhitelist(location.hostname, settings.whitelist);
     lastReading = null;
+    lastTriggeredEl = null;
     seenHashes.clear();
     startObserving();
   }
   let observer = null;
   let observedElements = new WeakSet();
+  let observedScope;
   let mutationObserver = null;
   let dwellTimers = new Map();
   let seenHashes = new Set();
@@ -49,16 +53,14 @@
 
   function detectSite() {
     const h = location.hostname.toLowerCase();
-    if (h.includes("xiaohongshu.com")) return "xiaohongshu";
+    if (web) return web.site;
     if (h.includes("bilibili.com")) return "bilibili";
     if (h.includes("x.com") || h.includes("twitter.com")) return "x";
     return h;
   }
 
   function getTargetSelectors(site) {
-    if (site === "xiaohongshu") {
-      return ".comment-item, .note-content, #detail-desc, .note-item, section.note-item";
-    }
+    if (web) return web.selector;
     if (site === "bilibili") {
       return ".reply-item, .list-item, .bili-dyn-item, bili-comment-renderer, .comment-item";
     }
@@ -74,17 +76,12 @@
     let authorUrl = "";
     let text = "";
     let parentText = "";
+    let imageUrls = [];
 
-    if (site === "xiaohongshu") {
-      const authorLink = el.querySelector('a[href*="/user/profile/"], .author-wrapper a, .name a');
-      const nameEl = authorLink || el.querySelector(".author-wrapper .name, .name, .username");
-      const titleEl = el.querySelector("#detail-title, .title");
-      const contentEl = el.querySelector("#detail-desc, .content, .desc, .note-text");
-      author = cleanText(nameEl ? nameEl.innerText : "", 60);
-      if (authorLink?.href) authorUrl = authorLink.href;
-      const titleText = cleanText(titleEl ? titleEl.innerText : "", 120);
-      const bodyText = cleanText(contentEl ? contentEl.innerText : el.innerText, 550);
-      text = titleText && !bodyText.includes(titleText) ? `${titleText}｜${bodyText}` : bodyText;
+    if (web) {
+      const fields = web.extract(el, cleanText);
+      if (!fields) return null;
+      ({author, authorUrl, text, parentText, imageUrls} = fields);
     } else if (site === "bilibili") {
       const authorLink = el.querySelector('a[href*="space.bilibili.com"]');
       const nameEl = authorLink || el.querySelector(".user-name, .name, .bili-dyn-title__text");
@@ -105,7 +102,8 @@
       text = cleanText(el.innerText, 550);
     }
 
-    if (!text || text.length < 6) return null;
+    if (!text && imageUrls.length) text = "笔记正文见随附图片。";
+    if (!text || (!web && text.length < 6)) return null;
 
     return {
       site,
@@ -115,7 +113,8 @@
       authorUrl,
       text,
       parentText,
-      hash: simpleHash(`${site}|${author}|${text}`),
+      ...(imageUrls.length ? {imageUrls} : {}),
+      hash: simpleHash(web ? JSON.stringify([site, author, text, parentText, imageUrls]) : `${site}|${author}|${text}`),
       timestamp: Date.now()
     };
   }
@@ -159,22 +158,34 @@
     }
   }
 
+  function targetsIn(scope, selector) {
+    const targets = [...scope.querySelectorAll(selector)];
+    if (scope !== document && scope.matches(selector)) targets.unshift(scope);
+    return targets;
+  }
+
   function observeElements() {
     if (!isWhitelisted || !contextActive()) return;
     const site = detectSite();
     const selector = getTargetSelectors(site);
+    const scope = web?.scope() || document;
+    if (observedScope !== scope) {
+      stopDwell();
+      observedScope = scope;
+    }
     if (!observer) {
       observer = new IntersectionObserver(
         (entries) => {
           if (!isWhitelisted) return;
           for (const entry of entries) {
             const el = entry.target;
-            if (entry.isIntersecting && entry.intersectionRatio >= 0.45) {
+            if (entry.isIntersecting && (web || entry.intersectionRatio >= 0.45)) {
               if (!dwellTimers.has(el)) {
                 const timer = setTimeout(() => {
                   dwellTimers.delete(el);
                   const rect = el.getBoundingClientRect();
-                  const inCenter = rect.top >= -40 && rect.top <= window.innerHeight * 0.72;
+                  const inCenter = rect.top <= window.innerHeight * 0.72 &&
+                    (web ? rect.bottom > 24 : rect.top >= -40);
                   if (!inCenter) return;
                   const payload = extractFromElement(el, site);
                   if (payload && !seenHashes.has(payload.hash)) {
@@ -193,11 +204,11 @@
             }
           }
         },
-        { threshold: [0.45] }
+        { threshold: web ? [0, 0.45] : [0.45] }
       );
     }
 
-    document.querySelectorAll(selector).forEach((el) => {
+    targetsIn(scope, selector).forEach((el) => {
       if (!observedElements.has(el)) {
         observedElements.add(el);
         observer.observe(el);
@@ -205,20 +216,23 @@
     });
   }
 
+  function stopDwell() {
+    observer?.disconnect();
+    observer = null;
+    dwellTimers.forEach((t) => clearTimeout(t));
+    dwellTimers.clear();
+    observedElements = new WeakSet();
+    observedScope = null;
+  }
+
   function stopObserving() {
-    if (observer) {
-      observer.disconnect();
-      observer = null;
-    }
+    stopDwell();
     if (mutationObserver) {
       mutationObserver.disconnect();
       mutationObserver = null;
     }
-    dwellTimers.forEach((t) => clearTimeout(t));
-    dwellTimers.clear();
     clearTimeout(deskTimer);
     deskTimer = null;
-    observedElements = new WeakSet();
   }
 
   function startObserving() {
@@ -267,7 +281,8 @@
         authorUrl: base ? base.authorUrl : "",
         text: selectedText,
         parentText: base ? base.parentText : "",
-        hash: simpleHash(`sel|${selectedText.slice(0, 160)}`),
+        ...(base?.imageUrls ? {imageUrls:base.imageUrls} : {}),
+        hash: simpleHash(web ? JSON.stringify([selectedText, base?.hash]) : `sel|${selectedText.slice(0, 160)}`),
         timestamp: Date.now()
       },
       "selection"
@@ -294,25 +309,31 @@
       };
     }
 
-    const candidates = Array.from(document.querySelectorAll(getTargetSelectors(site)));
+    const scope = web?.scope() || document;
+    const selector = getTargetSelectors(site);
+    const candidates = targetsIn(scope, selector);
     const midY = window.innerHeight * 0.35;
     let best = null;
     let bestDist = Infinity;
+    let bestReading;
     for (const el of candidates) {
       const r = el.getBoundingClientRect();
-      if (r.height < 24 || r.bottom < 0 || r.top > window.innerHeight) continue;
-      const dist = Math.abs(r.top - midY);
+      if (r.height < 24 || r.bottom <= 0 || r.top >= window.innerHeight) continue;
+      const dist = Math.abs((web ? Math.max(0, r.top) : r.top) - midY);
       if (dist < bestDist) {
+        const extracted = extractFromElement(el, site);
+        if (!extracted) continue;
+        bestReading = extracted;
         bestDist = dist;
         best = el;
       }
     }
     if (best) {
       lastTriggeredEl = best;
-      const extracted = extractFromElement(best, site);
-      if (extracted) return { ...extracted, triggerSource: "manual" };
+      return { ...bestReading, triggerSource: "manual" };
     }
 
+    if (web) return null;
     const fallbackText = cleanText(document.body?.innerText || "", 650);
     if (!fallbackText) return null;
     return {
@@ -392,8 +413,8 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === "GET_PAGE_STATUS") {
-      sendResponse({ hostname: location.hostname, url: location.href, isWhitelisted, site: desk?.label || detectSite(),
-        desk:Boolean(desk), domain:desk?.domain, adapter:desk?.thread().startsWith("/email/") ? "desk-email" : desk ? "desk-tg" : "web", thread:desk?.thread() });
+      sendResponse({ hostname: location.hostname, url: location.href, isWhitelisted, site: desk?.label || web?.label || detectSite(),
+        desk:Boolean(desk), domain:desk?.domain, adapter:desk?.adapter() || "web", thread:desk?.thread() });
       return true;
     }
     if (msg.type === "SCAN_CURRENT_VIEW") {
