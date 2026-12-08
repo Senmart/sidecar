@@ -8,11 +8,13 @@
 
 | 版本 | 内容 |
 | --- | --- |
+| [v0.4.2](https://github.com/Senmart/sidecar/releases/tag/v0.4.2) | 当前稳定版，同屏辅助表达、5 大特质名人陪逛、小红书零感预热与「加入白名单」定制个人站点引导 |
+| [v0.4.2-alpha.7](https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.7) | 「加入白名单」定制个人站点新手引导、内置提示词打包与小红书标配领域包纳管 |
 | `v0.4.2-alpha.6` | 消息预览区改为 3 行首尾省略 + 悬停无延迟浮层展开 |
 | [v0.4.2-alpha.5](https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.5) | 修复展开/勾选参谋重调分身（增量视角补全解耦） |
 | [v0.4.2-alpha.4](https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.4) | 同屏辅助表达、5 类名人陪逛、小红书零感预热与仓库重装 |
 | [v0.4.2-alpha.3](https://github.com/Senmart/sidecar/releases/tag/v0.4.2-alpha.3) | 四顶层目录收拢与早期 alpha 安装包归档 |
-| [v0.4.1](https://github.com/Senmart/sidecar/releases/tag/v0.4.1) | 当前稳定版，新手引导、领域包和会话适配 |
+| [v0.4.1](https://github.com/Senmart/sidecar/releases/tag/v0.4.1) | 新手引导、领域包和会话适配 |
 | [v0.4.0](https://github.com/Senmart/sidecar/releases/tag/v0.4.0) | 首个独立安装版本 |
 
 ### 0.4.2 alpha 安装包

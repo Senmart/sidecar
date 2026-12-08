@@ -3,7 +3,7 @@
 > Updated: 2026-12-08 (UTC+8) | Scope: sidecar | Limit: <=50 lines
 
 ## 在途推进
-- 当前版本：`v0.4.2-alpha.7`（「加入白名单」定制个人站点新手引导 + 内置提示词打包 + 小红书标配领域包纳管）。
+- 当前版本：`v0.4.2`（正式版：同屏辅助表达 + 5 大特质名人陪逛 + 小红书零感预热与标配领域包 + 「加入白名单」定制个人站点新手引导）。
 - 顶层结构收拢为 4 个目录：`extension/`（Chrome 扩展）、`engine/`（`bridge / core / runner / config / scripts / tests / dist`）、`local/`（统一私人隔离区：`personas / domains / data`）、`docs/`。
 - 推理通道采用「本机 `codex exec` 优先 + API Key 自动兜底」双模式；默认本机参数为 `gpt-6.2-sol` / 思考强度 `low` / 服务档位 `ultrafast`（超快）。
 
