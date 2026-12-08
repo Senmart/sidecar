@@ -330,10 +330,16 @@ button:disabled { opacity: 0.48; cursor: default; box-shadow: none; }
   border-radius: 999px;
 }
 
+.context-card {
+  position: relative;
+  z-index: 20;
+  overflow: visible;
+}
+
 .message-preview {
   position: relative;
   margin-top: 7px;
-  --disclosure-width: 4.5rem;
+  outline: none;
 }
 
 .ctx-body {
@@ -345,40 +351,44 @@ button:disabled { opacity: 0.48; cursor: default; box-shadow: none; }
   white-space: pre-wrap;
 }
 
-.ctx-body.collapsed {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-}
-
-.ctx-body.collapsed.overflows::before {
-  content: "";
-  float: right;
-  width: var(--disclosure-width);
-  height: 3lh;
-  shape-outside: inset(2lh 0 0);
-}
-
-#messageDisclosure {
-  display: block;
-  margin-inline-start: auto;
-  padding: 0 2px;
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
-  box-shadow: none;
-  color: var(--accent);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-}
-#messageDisclosure[aria-expanded="false"] {
+.ctx-full-popover {
+  display: none;
   position: absolute;
-  bottom: 0;
-  right: 0;
-  height: 1lh;
-  text-align: right;
+  top: -6px;
+  left: -6px;
+  right: -6px;
+  z-index: 60;
+  padding: 8px 10px 8px 17px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.ctx-full-popover::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 6px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.message-preview.overflows:hover .ctx-full-popover,
+.message-preview.overflows:focus-within .ctx-full-popover {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  .ctx-full-popover {
+    background: rgba(24, 32, 50, 0.97);
+  }
 }
 
 /* Contextual Site Actions & Status Strip */

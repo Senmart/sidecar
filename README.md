@@ -6,7 +6,7 @@
 
 *上半屏「我的分身」拟稿并实时学习你的说话风格，下半屏「同屏陪逛席」看名人视角吐槽与示范回法，一键「借这角度让我说」。*
 
-[![Version](https://img.shields.io/badge/version-0.4.2--alpha.5-007aff?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.4.2--alpha.6-007aff?style=flat-square)](CHANGELOG.md)
 [![Chrome MV3](https://img.shields.io/badge/Chrome-MV3%20Side%20Panel-4285F4?style=flat-square&logo=googlechrome&logoColor=white)](extension/manifest.json)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B%20Zero--Deps-3776AB?style=flat-square&logo=python&logoColor=white)](engine/bridge/server.py)
 [![License: MIT](https://img.shields.io/badge/License-MIT-28cd41?style=flat-square)](LICENSE)

@@ -51,9 +51,9 @@
             <button type="button" id="translateBtn" class="btn-chip hidden">翻译</button>
           </div>
         </div>
-        <div class="message-preview">
-          <div id="ctxText" class="ctx-body collapsed"></div>
-          <button type="button" id="messageDisclosure" class="hidden" aria-controls="ctxText" aria-expanded="false">展开全文</button>
+        <div class="message-preview" tabindex="0">
+          <div id="ctxText" class="ctx-body"></div>
+          <div id="ctxFullPopover" class="ctx-full-popover" aria-hidden="true"></div>
         </div>
       </section>
 

@@ -202,8 +202,9 @@ function flashButton(btn, label) {
 function reset() {
   clearTimeout(autoTimer);
   context = reading = pendingReading = null;
+  fullContextText = "";
   loadingContext = false;
-  setMessageExpanded(false);
+  if ($("ctxFullPopover")) $("ctxFullPopover").textContent = "";
   cards.clear();
   $("contextCard").classList.add("hidden");
   $("scanNowBtn").disabled = true;
@@ -297,22 +298,36 @@ async function generate(payload, config, images = []) {
   if (!res?.ok) throw new Error(res?.error || "远端生成失败。");
   return res.data;
 }
-function setMessageExpanded(expanded) {
-  $("ctxText").classList.toggle("collapsed", !expanded);
-  const button = $("messageDisclosure");
-  button.setAttribute("aria-expanded", String(expanded));
-  button.textContent = expanded ? "收起全文" : "展开全文";
-}
+let fullContextText = "";
+function setMessageExpanded() {}
 function measureMessage() {
   const body = $("ctxText");
-  if (!body.clientWidth) return;
-  body.classList.remove("overflows");
-  const overflowing = body.scrollHeight > 3 * parseFloat(getComputedStyle(body).lineHeight) + 1;
+  const wrap = body?.parentElement;
+  if (!body || !body.clientWidth) return;
+  const raw = fullContextText || body.textContent || "";
+  body.textContent = raw;
+  const maxH = 3 * parseFloat(getComputedStyle(body).lineHeight) + 1;
+  const overflowing = body.scrollHeight > maxH;
   body.classList.toggle("overflows", overflowing);
-  $("messageDisclosure").classList.toggle("hidden", !overflowing);
-  if (!overflowing) setMessageExpanded(false);
+  wrap?.classList.toggle("overflows", overflowing);
+  if (!overflowing) return;
+  const flat = raw.replace(/\s+/g, " ").trim();
+  let lo = 8, hi = flat.length, best = flat.slice(0, 24) + " …… " + flat.slice(-16);
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const headLen = Math.ceil(mid * 0.56);
+    const tailLen = Math.max(4, mid - headLen);
+    const candidate = flat.slice(0, headLen).trimEnd() + " …… " + flat.slice(-tailLen).trimStart();
+    body.textContent = candidate;
+    if (body.scrollHeight <= maxH) {
+      best = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  body.textContent = best;
 }
-$("messageDisclosure").onclick = () => setMessageExpanded($("ctxText").classList.contains("collapsed"));
 new ResizeObserver(measureMessage).observe($("ctxText"));
 
 function showReading(item) {
@@ -320,9 +335,10 @@ function showReading(item) {
   const withImages = Boolean(item.context.imageUrls?.length);
   const chinese = withImages ? (item.translation || incoming?.zh) : (incoming?.zh || item.translation);
   const text = chinese || (incoming ? incoming.text : "暂未读到对方消息");
-  if ($("ctxText").textContent !== text) {
-    setMessageExpanded(false);
+  if (fullContextText !== text) {
+    fullContextText = text;
     $("ctxText").textContent = text;
+    if ($("ctxFullPopover")) $("ctxFullPopover").textContent = text;
   }
   $("ctxAuthor").textContent = item.contactName || item.context.author || "对方";
   const roleTag = $("ctxRoleTag");
