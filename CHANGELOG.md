@@ -60,3 +60,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### 2026-11-21（初代雏形落地）
 - 建立 Chrome MV3 陪逛侧栏扩展（`manifest.json`、`background.js`、`content.js`、`analysis.mjs`、`sidepanel.*`），支持白名单站点感知、第一人称反应卡片与一键填入回复框。
 - 确立 `PersonaExpressionSkill` / `TextExpressionCore` 模块解耦契约。
+
+[0.4.2-alpha.0]: https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.0
+[0.4.2-alpha.1]: https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.1
+[0.4.2-alpha.2]: https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.2
+[0.4.2-alpha.3]: https://github.com/Senmart/sidecar/releases/tag/v0.4.2-alpha.3
