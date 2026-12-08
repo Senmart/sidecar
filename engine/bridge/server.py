@@ -119,7 +119,13 @@ def generate(request):
     if not isinstance(conversation, dict):
         raise ValueError("缺少会话。")
     translate = conversation.get("task") == "translate"
-    if not translate:
+    perspectives_only = conversation.get("task") == "perspectives"
+    if perspectives_only:
+        messages = conversation.get("messages")
+        perspectives = conversation.get("perspectives")
+        if not isinstance(messages, list) or not messages or not isinstance(perspectives, list) or not perspectives:
+            raise ValueError("缺少消息或陪逛视角。")
+    elif not translate:
         messages = conversation.get("messages")
         persona = conversation.get("persona")
         if not isinstance(messages, list) or not messages or not isinstance(persona, dict):
@@ -151,28 +157,41 @@ def generate(request):
             conversation.get("scene"), persona.get("id"), domain=primary_domain)
     elif not isinstance(conversation.get("text"), str) or not conversation["text"].strip():
         raise ValueError("缺少翻译原文。")
-    fields = {k: {"type": "string"} for k in (("incomingZh",) if translate else FIELDS)}
-    if not translate:
-        fields["incomingPointCount"] = {"type": "integer", "minimum": 0}
-        fields["replyParts"] = {"type": "array", "items": {"type": "object", "additionalProperties": False,
-            "properties": {"zh": {"type": "string"}, "target": {"type": "string"}}, "required": ["zh", "target"]}}
-        fields["perspectiveReactions"] = {"type": "array", "items": {"type": "object", "additionalProperties": False,
-            "properties": {
-                "id": {"type": "string"},
-                "name": {"type": "string"},
-                "roastZh": {"type": "string"},
-                "wouldReplyZh": {"type": "string"},
-                "insightZh": {"type": "string"},
-            },
-            "required": ["id", "name", "roastZh", "wouldReplyZh", "insightZh"]}}
-        fields["highValueHooks"] = {"type": "array", "items": {"type": "object", "additionalProperties": False,
-            "properties": {
-                "author": {"type": "string"},
-                "roleLabel": {"type": "string"},
-                "excerpt": {"type": "string"},
-                "hookZh": {"type": "string"},
-            },
-            "required": ["author", "roleLabel", "excerpt", "hookZh"]}}
+    if perspectives_only:
+        fields = {
+            "perspectiveReactions": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                "properties": {
+                    "id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "roastZh": {"type": "string"},
+                    "wouldReplyZh": {"type": "string"},
+                    "insightZh": {"type": "string"},
+                },
+                "required": ["id", "name", "roastZh", "wouldReplyZh", "insightZh"]}}
+        }
+    else:
+        fields = {k: {"type": "string"} for k in (("incomingZh",) if translate else FIELDS)}
+        if not translate:
+            fields["incomingPointCount"] = {"type": "integer", "minimum": 0}
+            fields["replyParts"] = {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                "properties": {"zh": {"type": "string"}, "target": {"type": "string"}}, "required": ["zh", "target"]}}
+            fields["perspectiveReactions"] = {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                "properties": {
+                    "id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "roastZh": {"type": "string"},
+                    "wouldReplyZh": {"type": "string"},
+                    "insightZh": {"type": "string"},
+                },
+                "required": ["id", "name", "roastZh", "wouldReplyZh", "insightZh"]}}
+            fields["highValueHooks"] = {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                "properties": {
+                    "author": {"type": "string"},
+                    "roleLabel": {"type": "string"},
+                    "excerpt": {"type": "string"},
+                    "hookZh": {"type": "string"},
+                },
+                "required": ["author", "roleLabel", "excerpt", "hookZh"]}}
     cli = shutil.which("codex")
     if not cli:
         raise FileNotFoundError("Codex CLI 未安装。")
@@ -201,6 +220,10 @@ def generate(request):
         if result.returncode or not output.is_file():
             raise RuntimeError("本机生成失败，请检查 Codex 登录状态和模型。")
         answer = json.loads(output.read_text())
+        if perspectives_only:
+            if not isinstance(answer, dict) or not isinstance(answer.get("perspectiveReactions"), list):
+                raise RuntimeError("本机返回的陪逛视角格式无效。")
+            return answer
         if not isinstance(answer, dict) or not isinstance(answer.get("incomingZh"), str):
             raise RuntimeError("本机返回格式无效。")
         if not translate and (type(answer.get("incomingPointCount")) is not int or answer["incomingPointCount"] < 0):

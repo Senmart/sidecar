@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.2-alpha.5] - 2026-12-08
+
+- **参谋展开与勾选解耦修复**：将陪逛视角列表从主分身缓存键中剥离；展开「商务/多元参谋」或增删视角勾选不再重跑「我」的回复，新增 `task: "perspectives"` 增量接口仅按需补充缺失视角并回写 24 小时缓存。
+
 ## [0.4.2-alpha.4] - 2026-12-08
 
 - **同屏辅助表达重构**：侧栏升级为「我的分身 + 同屏陪逛席」布局；单次多角色联合推理同步返回分身草稿、`perspectiveReactions` 与 `highValueHooks`，支持一键「借这角度让我说」由分身按本人语气重写。

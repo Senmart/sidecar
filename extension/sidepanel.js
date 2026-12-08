@@ -390,9 +390,9 @@ function effectiveDomains(slot, persona, scene) {
   const defaultsForCard = [scene?.domain, ...(Array.isArray(persona?.domains) ? persona.domains : [])];
   return [...new Set(defaultsForCard.filter(id => id && valid.has(id)))];
 }
-function cardKey(slot, item, scene, persona, messages, cardDomains = [], perspectiveIds = []) {
+function cardKey(slot, item, scene, persona, messages, cardDomains = []) {
   if (!item?.ready || !messages.some(m => m.role === "customer")) return "";
-  return JSON.stringify([slot.id, item.url, item.context.hash, scene, persona, cardDomains, perspectiveIds, styleRuleRevision, setup.revision, settings.localModel,
+  return JSON.stringify([slot.id, item.url, item.context.hash, scene, persona, cardDomains, styleRuleRevision, setup.revision, settings.localModel,
     settings.reasoning, settings.tier, settings.fallbackProvider, settings.remoteModel, settings.baseUrl, messageKey(messages)]);
 }
 function activePerspectives(enabled = personas.filter(p => p.enabled !== false)) {
@@ -424,8 +424,9 @@ function renderPerspectiveBar(list) {
       settings.perspectiveIds = [...next];
       chrome.storage.local.set({settings});
       updateModeUI();
-      syncCards();
-      scheduleAI();
+      renderPerspectiveBar(list);
+      const mainCard = [...cards.values()][0];
+      if (mainCard) ensureCompanionReactions(mainCard);
     }, "perspective-chip" + (on ? " active" : ""));
     btn.title = p.evidenceSource || "只读名人视角";
     return btn;
@@ -441,7 +442,6 @@ function syncCards(manualAnalyze = false) {
   const pList = perspectivePersonas(enabled);
   renderPerspectiveBar(pList);
   const chosenPerspectives = activePerspectives(enabled);
-  const chosenPerspectiveIds = chosenPerspectives.map(p => p.id);
   const sList = selfPersonas(enabled);
   const baseSlot = settings.slots[0] || { id: "slot-0", personaId: sList[0]?.id };
   const persona = sList.find(p => p.id === baseSlot.personaId) || sList[0];
@@ -457,7 +457,7 @@ function syncCards(manualAnalyze = false) {
   for (const { slot, persona, isLens, selfOptions = [] } of renderEntries) {
     const messages = item?.messages || [];
     const cardDomains = effectiveDomains(slot, persona, scene);
-    const key = cardKey(slot,item,scene,persona,messages,cardDomains,chosenPerspectiveIds);
+    const key = cardKey(slot,item,scene,persona,messages,cardDomains);
     const old = cards.get(slot.id);
     if (old && old.scene.id === scene.id && old.persona.id === persona.id && old.reading === item && old.key === key &&
         JSON.stringify(old.domains || []) === JSON.stringify(cardDomains)) continue;
@@ -998,12 +998,14 @@ function renderHooks(item, r) {
 function renderCompanionCards(item, r) {
   const container = $("companionCards");
   if (!container || !isCurrent(item)) return;
-  const reactions = Array.isArray(r?.perspectiveReactions) ? r.perspectiveReactions : [];
-  if (!reactions.length || !isCompanionOpen()) {
+  if (!isCompanionOpen()) {
     container.replaceChildren();
     return;
   }
-  container.replaceChildren(...reactions.map(reaction => {
+  const active = activePerspectives();
+  const byId = new Map((Array.isArray(r?.perspectiveReactions) ? r.perspectiveReactions : []).map(row => [row.id, row]));
+  const reactions = active.map(p => byId.get(p.id)).filter(Boolean);
+  const nodes = reactions.map(reaction => {
     const pMeta = personas.find(p => p.id === reaction.id);
     const card = node("section", "", "companion-card");
     const head = node("div", "", "companion-card-head");
@@ -1037,7 +1039,60 @@ function renderCompanionCards(item, r) {
     actions.append(borrowBtn, saveBtn);
     card.append(actions);
     return card;
-  }));
+  });
+  if (item.companionBusyIds?.size) {
+    const names = [...item.companionBusyIds].map(id => personas.find(p => p.id === id)?.name || id).join("、");
+    nodes.push(node("div", `正在补充 ${names} 视角…`, "readonly-badge"));
+  }
+  container.replaceChildren(...nodes);
+}
+async function ensureCompanionReactions(card) {
+  if (!card) return;
+  const active = activePerspectives();
+  card.perspectives = active;
+  if (!isCompanionOpen()) {
+    renderCompanionCards(card, card.result);
+    return;
+  }
+  if (!card.result) return;
+  const existing = new Set((card.result.perspectiveReactions || []).map(row => row.id));
+  card.companionBusyIds ??= new Set();
+  const missing = active.filter(p => !existing.has(p.id) && !card.companionBusyIds.has(p.id));
+  renderCompanionCards(card, card.result);
+  if (!missing.length) return;
+  for (const p of missing) card.companionBusyIds.add(p.id);
+  renderCompanionCards(card, card.result);
+  try {
+    const history = card.deliveryReading?.messages || card.messages;
+    const payload = {
+      task: "perspectives",
+      messages: history.map(({zh, ...m}) => m),
+      perspectives: missing
+    };
+    if (!card.context?.messages && (card.context?.threadComments?.length || card.context?.aboveComments?.length || card.context?.postAuthor)) {
+      payload.pageContext = {
+        focusKind: card.context.focusKind || "",
+        postAuthor: card.context.postAuthor || "",
+        comments: card.context.threadComments || card.context.aboveComments || []
+      };
+    }
+    const images = (card.reading?.images ? await card.reading.images.catch(() => []) : []) || [];
+    const res = await generate(payload, {...settings}, images);
+    const added = Array.isArray(res?.perspectiveReactions) ? res.perspectiveReactions : [];
+    const merged = new Map((card.result.perspectiveReactions || []).map(row => [row.id, row]));
+    for (const row of added) {
+      if (row?.id) merged.set(row.id, row);
+    }
+    card.result.perspectiveReactions = [...merged.values()];
+    if (card.cacheKey) {
+      await writeResult(chrome.storage.local, card.cacheKey, card.result).catch(() => {});
+    }
+  } catch (err) {
+    if (isCurrent(card)) banner(`补充陪逛视角失败：${err.message}`, true);
+  } finally {
+    for (const p of missing) card.companionBusyIds.delete(p.id);
+    if (isCurrent(card)) renderCompanionCards(card, card.result);
+  }
 }
 function render(item,r) {
   const card = item.body;
@@ -1225,8 +1280,9 @@ if ($("companionToggleBtn")) {
       await chrome.storage.local.set({settings});
     }
     updateModeUI();
-    syncCards();
-    scheduleAI();
+    renderPerspectiveBar(perspectivePersonas(personas.filter(p => p.enabled !== false)));
+    const mainCard = [...cards.values()][0];
+    if (mainCard) ensureCompanionReactions(mainCard);
   };
 }
 $("backToPostBtn").onclick = async () => {

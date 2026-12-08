@@ -259,6 +259,33 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(len(result["perspectiveReactions"]), 1)
             self.assertEqual(result["highValueHooks"][0]["author"], "路人甲")
 
+    def test_generate_perspectives_only_task_uses_minimal_schema(self):
+        payload = {
+            "conversation": {
+                "task": "perspectives",
+                "messages": [{"role": "customer", "text": "测试对话"}],
+                "perspectives": [{"id": "inversion_munger", "name": "商业逆向 · 查理·芒格"}],
+            }
+        }
+
+        def run(args, **kwargs):
+            schema_path = Path(args[args.index("--output-schema") + 1])
+            schema = json.loads(schema_path.read_text())
+            self.assertEqual(list(schema["properties"]), ["perspectiveReactions"])
+            output = Path(args[args.index("-o") + 1])
+            output.write_text(json.dumps({
+                "perspectiveReactions": [{
+                    "id": "inversion_munger", "name": "商业逆向 · 查理·芒格",
+                    "roastZh": "先看赔率。", "wouldReplyZh": "我不回。", "insightZh": "安全边际优先。"
+                }]
+            }, ensure_ascii=False))
+            return type("Result", (), {"returncode": 0})()
+
+        with patch.object(server, "isolated_home"), patch.object(server.shutil, "which", return_value="codex"), \
+             patch.object(server.subprocess, "run", side_effect=run):
+            result = server.generate(payload)
+            self.assertEqual(result["perspectiveReactions"][0]["id"], "inversion_munger")
+
 
 if __name__ == "__main__":
     unittest.main()

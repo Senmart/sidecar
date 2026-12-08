@@ -8,7 +8,8 @@
 
 | 版本 | 内容 |
 | --- | --- |
-| `v0.4.2-alpha.4` | 同屏辅助表达、5 类名人陪逛、小红书零感预热与双模式引导 |
+| `v0.4.2-alpha.5` | 修复展开/勾选参谋重调分身（增量视角补全解耦） |
+| [v0.4.2-alpha.4](https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.4) | 同屏辅助表达、5 类名人陪逛、小红书零感预热与仓库重装 |
 | [v0.4.2-alpha.3](https://github.com/Senmart/sidecar/releases/tag/v0.4.2-alpha.3) | 四顶层目录收拢与早期 alpha 安装包归档 |
 | [v0.4.1](https://github.com/Senmart/sidecar/releases/tag/v0.4.1) | 当前稳定版，新手引导、领域包和会话适配 |
 | [v0.4.0](https://github.com/Senmart/sidecar/releases/tag/v0.4.0) | 首个独立安装版本 |
