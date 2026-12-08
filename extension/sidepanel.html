@@ -91,7 +91,11 @@
         <button type="button" id="scanNowBtn" class="btn-pill btn-primary-xs" disabled>分析当前对话</button>
       </div>
 
+      <div id="nextRoundBar" class="next-round-bar hidden" role="status"></div>
+
       <div id="reactionsContainer" class="reactions-list"></div>
+
+      <div id="prevRoundContainer" class="prev-round-container hidden" aria-label="上一轮分析"></div>
 
       <div id="hooksStrip" class="hooks-strip hidden" aria-label="高能评论切入点"></div>
 
@@ -101,7 +105,7 @@
             <span id="companionChevron" class="companion-chevron" aria-hidden="true">▾</span>
             <span id="companionTitle">陪逛</span>
           </button>
-          <div id="companionTabs" class="companion-tabs" role="tablist" aria-label="陪逛视角切换"></div>
+          <div id="companionTabs" class="companion-tabs" aria-label="参谋状态"></div>
           <div id="companionSummonWrap" class="companion-summon-wrap">
             <button type="button" id="companionSummonBtn" class="companion-summon-btn" title="点名补充其他视角" aria-haspopup="true" aria-expanded="false">+</button>
             <div id="companionSummonPopover" class="companion-summon-popover hidden" role="menu"></div>

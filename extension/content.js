@@ -122,8 +122,9 @@
     };
   }
 
-  const ATTN_MARK_ATTR = "data-sidecar-attn";
+  const ATTN_STYLE_ID = "sidecar-attn-highlight-style";
   const ATTN_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "INPUT", "SELECT", "OPTION", "CODE", "PRE"]);
+  let activeHighlightNames = [];
 
   function hexToRgba(hex, alpha) {
     const m = /^#?([0-9a-f]{6})$/i.exec((hex || "").trim());
@@ -133,31 +134,34 @@
   }
 
   function clearAttentionHighlights() {
-    const marks = document.querySelectorAll(`mark[${ATTN_MARK_ATTR}]`);
-    const parents = new Set();
-    for (const mark of marks) {
-      const parent = mark.parentNode;
-      if (!parent) continue;
-      parents.add(parent);
-      parent.replaceChild(document.createTextNode(mark.textContent || ""), mark);
+    if (globalThis.CSS?.highlights) {
+      for (const name of activeHighlightNames) {
+        globalThis.CSS.highlights.delete(name);
+      }
     }
-    for (const parent of parents) {
-      try { parent.normalize(); } catch { /* ignore */ }
-    }
+    activeHighlightNames = [];
+    document.getElementById?.(ATTN_STYLE_ID)?.remove();
   }
 
   function applyAttentionHighlights(items) {
     clearAttentionHighlights();
+    if (!globalThis.CSS?.highlights || typeof Highlight !== "function") return { ok: true, count: 0 };
     if (!Array.isArray(items) || !items.length) return { ok: true, count: 0 };
     const entries = [];
+    const colorToSlot = new Map();
+    const slotColors = [];
     for (const item of items) {
       if (!item || !Array.isArray(item.keywords)) continue;
       const color = item.color || "#3b82f6";
-      const name = item.personaName || item.personaId || "人设";
+      if (!colorToSlot.has(color)) {
+        colorToSlot.set(color, slotColors.length);
+        slotColors.push(color);
+      }
+      const slot = colorToSlot.get(color);
       for (const rawKw of item.keywords) {
         const kw = typeof rawKw === "string" ? rawKw.trim() : "";
         if (kw.length < 2) continue;
-        entries.push({ kw, lower: kw.toLowerCase(), color, name, personaId: item.personaId || "" });
+        entries.push({ kw, lower: kw.toLowerCase(), slot });
       }
     }
     if (!entries.length) return { ok: true, count: 0 };
@@ -172,19 +176,17 @@
       acceptNode(node) {
         if (!node.nodeValue || node.nodeValue.trim().length < 2) return NodeFilter.FILTER_REJECT;
         const el = node.parentElement;
-        if (!el || ATTN_SKIP_TAGS.has(el.tagName) || el.isContentEditable || el.closest(`[${ATTN_MARK_ATTR}]`)) {
+        if (!el || ATTN_SKIP_TAGS.has(el.tagName) || el.isContentEditable) {
           return NodeFilter.FILTER_REJECT;
         }
         return NodeFilter.FILTER_ACCEPT;
       }
     });
-    const textNodes = [];
-    let cur;
-    while ((cur = walker.nextNode())) textNodes.push(cur);
-
+    const rangesBySlot = slotColors.map(() => []);
     let count = 0;
     const maxMarks = 120;
-    for (const textNode of textNodes) {
+    let textNode;
+    while ((textNode = walker.nextNode())) {
       if (count >= maxMarks) break;
       const text = textNode.nodeValue;
       const lower = text.toLowerCase();
@@ -196,33 +198,36 @@
           if (idx === -1) break;
           const end = idx + entry.kw.length;
           if (!hits.some(h => idx < h.end && end > h.start)) {
-            hits.push({ start: idx, end, entry });
+            hits.push({ start: idx, end, slot: entry.slot });
           }
           from = end;
         }
       }
       if (!hits.length) continue;
-      hits.sort((a, b) => a.start - b.start);
-      const frag = document.createDocumentFragment();
-      let pos = 0;
       for (const hit of hits) {
         if (count >= maxMarks) break;
-        if (hit.start > pos) frag.append(document.createTextNode(text.slice(pos, hit.start)));
-        const mark = document.createElement("mark");
-        mark.setAttribute(ATTN_MARK_ATTR, hit.entry.personaId || "1");
-        mark.title = `Sidecar 注意力 · ${hit.entry.name}`;
-        mark.style.backgroundColor = hexToRgba(hit.entry.color, 0.24);
-        mark.style.borderBottom = `2px solid ${hexToRgba(hit.entry.color, 0.78)}`;
-        mark.style.color = "inherit";
-        mark.style.borderRadius = "3px";
-        mark.style.padding = "0 2px";
-        mark.textContent = text.slice(hit.start, hit.end);
-        frag.append(mark);
-        pos = hit.end;
+        const range = new Range();
+        range.setStart(textNode, hit.start);
+        range.setEnd(textNode, hit.end);
+        rangesBySlot[hit.slot].push(range);
         count++;
       }
-      if (pos < text.length) frag.append(document.createTextNode(text.slice(pos)));
-      textNode.parentNode?.replaceChild(frag, textNode);
+    }
+    if (!count) return { ok: true, count: 0 };
+    const rules = [];
+    for (let slot = 0; slot < rangesBySlot.length; slot++) {
+      const ranges = rangesBySlot[slot];
+      if (!ranges.length) continue;
+      const name = `sidecar-attn-${slot}`;
+      globalThis.CSS.highlights.set(name, new Highlight(...ranges));
+      activeHighlightNames.push(name);
+      rules.push(`::highlight(${name}) { background-color: ${hexToRgba(slotColors[slot], 0.24)}; text-decoration: underline ${hexToRgba(slotColors[slot], 0.78)} 2px; }`);
+    }
+    if (rules.length && document.head) {
+      const style = document.createElement("style");
+      style.id = ATTN_STYLE_ID;
+      style.textContent = rules.join("\n");
+      document.head.appendChild(style);
     }
     return { ok: true, count };
   }
@@ -542,7 +547,8 @@
   }
 
   function fillReplyBox(text, context) {
-    if (context?.hash && lastReading?.hash !== context.hash) return {ok:false, reason:"页面内容已变化，请重新读取。"};
+    const sameDeskThread = Boolean(desk && context?.threadKey && lastReading?.threadKey === context.threadKey);
+    if (!sameDeskThread && context?.hash && lastReading?.hash !== context.hash) return {ok:false, reason:"页面内容已变化，请重新读取。"};
     const target = desk ? desk.replyInput(context) : {input:findReplyInput()};
     if (target.reason) return {ok:false, reason:target.reason};
     const input = target.input;

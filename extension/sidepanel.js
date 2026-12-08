@@ -40,9 +40,63 @@ let sitePromptTemplate = "";
 const PERSONA_PALETTE = ["#3b82f6", "#8b5cf6", "#f59e0b", "#ec4899", "#10b981", "#06b6d4"];
 let pageAttentionEnabled = true;
 let currentAttentionItems = [];
-let activeCompanionId = "";
 let hoveredCompanionId = "";
 let summonMenuOpen = false;
+let previousRound = null;
+let nextRoundTimer = null;
+let nextRoundJob = null;
+const REVISION_DRAFTS_KEY = "sidecar-revision-drafts";
+const revisionDrafts = (() => {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(REVISION_DRAFTS_KEY) || "[]");
+    return new Map(Array.isArray(raw) ? raw.slice(-50) : []);
+  } catch {
+    return new Map();
+  }
+})();
+function persistRevisionDrafts() {
+  try {
+    sessionStorage.setItem(REVISION_DRAFTS_KEY, JSON.stringify([...revisionDrafts.entries()].slice(-50)));
+  } catch { /* ignore quota errors */ }
+}
+function revisionDraftKey(item) {
+  const scope = item?.context?.threadKey || item?.reading?.url || pageUrl || "";
+  return scope ? `${scope}::${item?.persona?.id || "self"}` : "";
+}
+function getRevisionDraft(key) {
+  return key ? (revisionDrafts.get(key) || "") : "";
+}
+function setRevisionDraft(key, value) {
+  if (!key) return;
+  if (value) revisionDrafts.set(key, value);
+  else revisionDrafts.delete(key);
+  persistRevisionDrafts();
+}
+function clearRevisionDraft(key) {
+  if (!key) return;
+  revisionDrafts.delete(key);
+  persistRevisionDrafts();
+}
+function normalizeActions(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of list) {
+    const text = typeof raw === "string" ? raw.trim() : "";
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+function renderActionChips(list) {
+  const actions = normalizeActions(list);
+  if (!actions.length) return null;
+  const wrap = node("div", "", "action-chips");
+  for (const label of actions) wrap.append(node("span", label, "action-chip"));
+  return wrap;
+}
 
 function hexToRgba(hex, alpha) {
   const m = /^#?([0-9a-f]{6})$/i.exec((hex || "").trim());
@@ -196,29 +250,31 @@ function collectAttentionItems(card, r) {
     keywords: mainKws
   } : null;
 
-  let companionItem = null;
+  const companionItems = [];
   const reactions = Array.isArray(r.perspectiveReactions) ? r.perspectiveReactions : [];
   if (reactions.length && isCompanionOpen(true)) {
-    const targetId = hoveredCompanionId || activeCompanionId || reactions[0]?.id;
-    const reaction = reactions.find(row => row?.id === targetId) || reactions[0];
-    if (reaction?.id) {
+    for (const [idx, reaction] of reactions.entries()) {
+      if (!reaction?.id) continue;
       const kws = filterVerbatimKeywords(reaction.attentionKeywords, sourceText);
-      if (kws.length) {
-        const pMeta = personas.find(p => p.id === reaction.id) || { id: reaction.id, name: reaction.name };
-        companionItem = {
-          personaId: reaction.id,
-          personaName: reaction.name || pMeta.name || reaction.id,
-          shortName: personaTabName(pMeta),
-          color: personaColor(pMeta, 1),
-          keywords: kws
-        };
-      }
+      if (!kws.length) continue;
+      const pMeta = personas.find(p => p.id === reaction.id) || { id: reaction.id, name: reaction.name };
+      companionItems.push({
+        personaId: reaction.id,
+        personaName: reaction.name || pMeta.name || reaction.id,
+        shortName: personaTabName(pMeta),
+        color: personaColor(pMeta, idx + 1),
+        keywords: kws
+      });
     }
   }
-  if (hoveredCompanionId && companionItem) {
-    return [companionItem, ...(selfItem ? [selfItem] : [])];
+  if (hoveredCompanionId) {
+    const hovered = companionItems.find(it => it.personaId === hoveredCompanionId);
+    if (hovered) {
+      const rest = companionItems.filter(it => it.personaId !== hoveredCompanionId);
+      return [hovered, ...(selfItem ? [selfItem] : []), ...rest];
+    }
   }
-  return [...(selfItem ? [selfItem] : []), ...(companionItem ? [companionItem] : [])];
+  return [...(selfItem ? [selfItem] : []), ...companionItems];
 }
 function updateAttentionHighlights(card, r) {
   if (!isCurrent(card)) return;
@@ -386,12 +442,24 @@ function flashButton(btn, label) {
     btn.classList.remove("btn-done");
   }, 1600);
 }
+function clearNextRoundState() {
+  clearTimeout(nextRoundTimer);
+  nextRoundTimer = null;
+  if (nextRoundJob?.timer) clearInterval(nextRoundJob.timer);
+  nextRoundJob = null;
+  const bar = $("nextRoundBar");
+  if (bar) {
+    bar.replaceChildren();
+    bar.classList.add("hidden");
+  }
+}
 function reset() {
   clearTimeout(autoTimer);
+  clearNextRoundState();
+  previousRound = null;
   context = reading = pendingReading = null;
   fullContextText = "";
   currentAttentionItems = [];
-  activeCompanionId = "";
   hoveredCompanionId = "";
   summonMenuOpen = false;
   loadingContext = false;
@@ -403,8 +471,11 @@ function reset() {
   }
   $("pageAttentionBtn")?.classList.add("hidden");
   $("companionSummonPopover")?.classList.add("hidden");
+  $("companionDock")?.classList.remove("summon-open");
   $("companionDock")?.classList.add("hidden");
   $("analysisControls")?.classList.add("hidden");
+  $("prevRoundContainer")?.replaceChildren();
+  $("prevRoundContainer")?.classList.add("hidden");
   if (tabId && /^https?:/.test(pageUrl || "")) {
     chrome.tabs.sendMessage(tabId, { type: "CLEAR_ATTENTION_HIGHLIGHTS" }).catch(() => {});
   }
@@ -570,6 +641,10 @@ function updateControls() {
   const bar = $("analysisControls");
   const button = $("scanNowBtn");
   const hintText = ($("replyHint")?.textContent || "").trim();
+  if (nextRoundJob) {
+    bar?.classList.add("hidden");
+    return;
+  }
   if (pendingReading) {
     button.disabled = loadingContext || !pendingReading.messages.some(m=>m.role === "customer");
     button.textContent = pendingReading.messages.at(-1)?.role === "customer" ? "分析最新消息" : "分析当前对话";
@@ -845,9 +920,10 @@ function drain() {
       job.card.busy = false; job.card.status.textContent = "待分析"; updateBgJobs(); continue;
     }
     running++;
-    analyze(job).finally(()=>{
+    job.card.pendingAnalysis = analyze(job).finally(()=>{
       activeJobs.delete(job.key);
       job.card.busy = false;
+      job.card.pendingAnalysis = null;
       running--; updateBgJobs(); drain(); updateControls();
     });
   }
@@ -859,14 +935,292 @@ function displayReading(item, manualAnalyze = false) {
   showReading(item); syncCards(manualAnalyze); banner(""); scheduleAI();
 }
 
+function renderNextRoundBar() {
+  const bar = $("nextRoundBar");
+  if (!bar) return;
+  if (!nextRoundJob) {
+    bar.replaceChildren();
+    bar.classList.add("hidden");
+    return;
+  }
+  const left = node("div", "", "next-round-bar-left");
+  const countLabel = nextRoundJob.count > 1 ? ` · ${nextRoundJob.count} 条新消息` : " · 新消息";
+  if (nextRoundJob.running) {
+    const dot = node("span", "", "next-round-dot");
+    const sec = Math.floor((performance.now() - nextRoundJob.started) / 1000);
+    left.append(dot, node("span", `新一轮分析中 ${sec}s${countLabel}`, "next-round-text"));
+    bar.replaceChildren(left);
+  } else if (nextRoundJob.error) {
+    left.append(node("span", `新一轮分析失败：${nextRoundJob.error}`, "next-round-text"));
+    const retryBtn = action("重试", () => startNextRoundAnalysis(pendingReading || nextRoundJob.item), "btn-chip btn-primary-xs");
+    bar.replaceChildren(left, retryBtn);
+  } else if (nextRoundJob.waiting) {
+    left.append(node("span", `收到${nextRoundJob.count > 1 ? ` ${nextRoundJob.count} 条` : ""}新消息，即将开始新一轮分析…`, "next-round-text"));
+    const nowBtn = action("立即分析", () => startNextRoundAnalysis(pendingReading || nextRoundJob.item), "btn-chip btn-primary-xs");
+    bar.replaceChildren(left, nowBtn);
+  } else {
+    left.append(node("span", `收到${nextRoundJob.count > 1 ? ` ${nextRoundJob.count} 条` : ""}新消息，当前分析保留`, "next-round-text"));
+    const goBtn = action("分析新一轮", () => startNextRoundAnalysis(pendingReading || nextRoundJob.item), "btn-chip btn-primary-xs");
+    bar.replaceChildren(left, goBtn);
+  }
+  bar.classList.remove("hidden");
+}
+
+async function deliverPrevRound(round, copy, index, btn) {
+  if (!round?.result) return;
+  const parts = replyParts(round.result);
+  const text = parts[index]?.target || "";
+  if (!text) return;
+  try {
+    const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+    if (tab?.id !== tabId || tab?.url !== pageUrl) throw new Error("会话已切换，请重新核对。");
+    if (copy) await navigator.clipboard.writeText(text);
+    else {
+      const res = await chrome.tabs.sendMessage(tabId, {type:"FILL_REPLY_BOX", text,
+        context:{site:round.context?.site, hash:round.context?.hash, threadKey:round.context?.threadKey || ""}});
+      if (!res?.ok) throw new Error(res?.reason || "填入失败。");
+    }
+    flashButton(btn, copy ? "已复制 ✓" : "已填入 ✓");
+  } catch (err) {
+    banner(err.message, true);
+  }
+}
+
+function renderPreviousRound() {
+  const wrap = $("prevRoundContainer");
+  if (!wrap) return;
+  if (!previousRound?.result) {
+    wrap.replaceChildren();
+    wrap.classList.add("hidden");
+    return;
+  }
+  const r = previousRound.result;
+  const parts = replyParts(r);
+  const rel = (r.relationZh || "").trim();
+  const previewSrc = (parts[0]?.zh || r.actionZh || r.thoughtZh || "").replace(/\s+/g, " ").trim();
+  const preview = previewSrc.length > 26 ? previewSrc.slice(0, 26) + "…" : previewSrc;
+  const details = node("details", "", "prev-round-details");
+  const summaryText = `上一轮${rel ? ` · ${rel}` : ""}${preview ? ` · ${preview}` : ""}`;
+  const summary = node("summary", `▸ ${summaryText}`, "prev-round-summary");
+  details.addEventListener("toggle", () => {
+    summary.textContent = `${details.open ? "▾" : "▸"} ${summaryText}`;
+  });
+  const body = node("div", "", "prev-round-body");
+  const incoming = previousRound.reading?.messages?.findLast(m => m.role === "customer");
+  const incomingText = r.incomingZh || incoming?.zh || incoming?.text || "";
+  if (incomingText) {
+    const shortIn = incomingText.replace(/\s+/g, " ").trim();
+    body.append(node("div", shortIn.length > 90 ? shortIn.slice(0, 90) + "…" : shortIn, "prev-round-incoming"));
+  }
+  const chips = renderActionChips(r.actionsZh);
+  if (rel || chips) {
+    const row = node("div", "", "relation-actions-row");
+    if (rel) row.append(node("span", rel, "relation-badge"));
+    if (chips) row.append(chips);
+    body.append(row);
+  }
+  if (parts.length) {
+    const zone = node("div", "", "draft-zone");
+    const multiple = parts.length > 1;
+    for (const [index, part] of parts.entries()) {
+      const block = node("div", "", multiple ? "reply-part" : "");
+      block.append(node("p", part.zh, "draft-text"));
+      const footer = node("div", "", "draft-footer");
+      const left = node("div", "", "draft-footer-left");
+      if (part.target.trim() !== part.zh.trim()) {
+        const targetPreview = node("div", part.target, "target-preview hidden");
+        block.append(targetPreview);
+        const langLabel = r.languageZh || "原文";
+        const toggle = action(`目标语 · ${langLabel} ▾`, () => {
+          const opening = targetPreview.classList.contains("hidden");
+          targetPreview.classList.toggle("hidden", !opening);
+          toggle.textContent = opening ? `收起${langLabel} ▴` : `目标语 · ${langLabel} ▾`;
+        }, "target-toggle");
+        left.append(toggle);
+      }
+      const actions = node("div", "", "draft-actions");
+      const copyBtn = action("复制", () => deliverPrevRound(previousRound, true, index, copyBtn), "btn-pill");
+      const fillBtn = action("填入回复框", () => deliverPrevRound(previousRound, false, index, fillBtn), "btn-pill btn-primary-xs");
+      actions.append(copyBtn, fillBtn);
+      footer.append(left, actions);
+      block.append(footer);
+      zone.append(block);
+    }
+    body.append(zone);
+  } else if (r.actionZh) {
+    const advice = node("div", "", "advice-zone");
+    advice.append(node("div", "建议行动", "advice-label"), node("p", r.actionZh));
+    body.append(advice);
+  }
+  details.append(summary, body);
+  wrap.replaceChildren(details);
+  wrap.classList.remove("hidden");
+}
+
+async function startNextRoundAnalysis(targetItem) {
+  if (!targetItem || !reading) return;
+  clearTimeout(nextRoundTimer);
+  nextRoundTimer = null;
+  const mainCard = [...cards.values()][0];
+  if (!mainCard) {
+    displayReading(targetItem, true);
+    return;
+  }
+  const threadKey = targetItem.context?.threadKey || "";
+  const oldKnown = new Set((reading.messages || []).filter(m => m.role === "customer").map(m => m.id));
+  const count = Math.max(1, targetItem.messages.filter(m => m.role === "customer" && !oldKnown.has(m.id)).length);
+  if (nextRoundJob?.timer) clearInterval(nextRoundJob.timer);
+  const started = performance.now();
+  const job = { id: crypto.randomUUID(), threadKey, item: targetItem, count, started, running: true, waiting: false, error: "" };
+  job.timer = setInterval(() => {
+    if (nextRoundJob === job && job.running) renderNextRoundBar();
+  }, 1000);
+  nextRoundJob = job;
+  banner("");
+  renderNextRoundBar();
+  updateControls();
+  try {
+    const slot = mainCard.slot;
+    const persona = mainCard.persona;
+    const scene = mainCard.scene;
+    const cardDomains = mainCard.domains || [];
+    const primaryDomain = cardDomains[0] || "general";
+    const key = cardKey(slot, targetItem, scene, persona, targetItem.messages, cardDomains);
+    const cacheKey = await resultKey(key);
+    let result = await readResult(chrome.storage.local, cacheKey).catch(() => null);
+    if (!result) {
+      const history = targetItem.messages;
+      const payload = {
+        messages: history.map(({zh, ...message}) => message),
+        persona,
+        mode: scene.mode || "reply",
+        domain: primaryDomain,
+        domains: cardDomains,
+        scene: scene.id,
+        thread: threadOf({context: targetItem.context, reading: targetItem}),
+        contactName: targetItem.contactName || "",
+        incomingZh: history.findLast(row => row.role === "customer")?.zh || ""
+      };
+      if (Array.isArray(mainCard.perspectives) && mainCard.perspectives.length) {
+        payload.perspectives = mainCard.perspectives;
+      }
+      payload.domainFiles = setup.files(primaryDomain);
+      payload.domainFilesByDomain = Object.fromEntries(cardDomains.map(d => [d, setup.files(d)]));
+      payload.importedKnowledge = setup.knowledge();
+      payload.channel = scene.channel;
+      payload.instruction = scene.instruction;
+      const generationStart = performance.now();
+      result = await generate(payload, {...settings}, []);
+      result.durationMs = Math.round(performance.now() - generationStart);
+      for (const f of ["incomingZh","thoughtZh","actionZh","draftZh","finalZh","targetText","languageZh"]) {
+        if (typeof result[f] !== "string") throw new Error("推理通道未返回完整的中文和目标语结果。");
+      }
+      if (!result.incomingZh || Boolean(result.finalZh.trim()) !== Boolean(result.targetText.trim())) {
+        throw new Error("双语内容不完整，请重试。");
+      }
+      const parts = replyParts(result);
+      result = {...result, replyParts: parts, sentParts: 0, finalZh: parts.map(p => p.zh).join("\n\n"), targetText: parts.map(p => p.target).join("\n\n")};
+      const versionId = crypto.randomUUID();
+      result.history = { traceId: versionId, versionId, generatedAt: new Date().toISOString() };
+      const generation = { id: versionId, kind: "generation_completed", at: result.history.generatedAt,
+        scene: scene.id, mode: scene.mode || "reply", persona: persona.id, domain: primaryDomain,
+        contextId: cacheKey, versionId, revised: false, durationMs: result.durationMs };
+      if (Number.isSafeInteger(result.incomingPointCount)) generation.incomingPointCount = result.incomingPointCount;
+      await saveGeneration(generation);
+      await writeResult(chrome.storage.local, cacheKey, result).catch(() => {});
+    }
+    const priorCard = [...cards.values()][0];
+    if (priorCard?.pendingAnalysis) await priorCard.pendingAnalysis;
+    if (nextRoundJob !== job) return;
+    if (!reading || reading.context?.threadKey !== threadKey) return;
+    if (pendingReading && !sameReading(pendingReading, targetItem)) {
+      if (pendingReading.messages.at(-1)?.role === "customer") {
+        return startNextRoundAnalysis(pendingReading);
+      }
+      clearNextRoundState();
+      updateControls();
+      return;
+    }
+    const prevCard = [...cards.values()][0];
+    if (prevCard?.result) {
+      previousRound = {
+        reading: prevCard.reading,
+        result: prevCard.result,
+        persona: prevCard.persona,
+        domains: prevCard.domains,
+        context: prevCard.context,
+        messages: prevCard.messages
+      };
+    }
+    clearNextRoundState();
+    context = targetItem.context;
+    reading = targetItem;
+    pendingReading = null;
+    if (!reading.translation && result.incomingZh) reading.translation = result.incomingZh;
+    showReading(reading);
+    banner("");
+    if (prevCard) {
+      prevCard.reading = reading;
+      prevCard.context = reading.context;
+      prevCard.messages = reading.messages;
+      prevCard.key = key;
+      prevCard.cacheKey = cacheKey;
+      prevCard.deliveryReading = null;
+      prevCard.deliveryKey = null;
+      prevCard.result = result;
+      prevCard.restored = false;
+      prevCard.attempted = true;
+      prevCard.status.textContent = "";
+      render(prevCard, result);
+    } else {
+      syncCards(false);
+    }
+    renderPreviousRound();
+    updateControls();
+  } catch (err) {
+    if (nextRoundJob !== job) return;
+    clearInterval(job.timer);
+    job.timer = null;
+    job.running = false;
+    job.error = err.message || "分析失败";
+    renderNextRoundBar();
+    updateControls();
+  }
+}
+
 function stageReading(item) {
   const old = reading.messages;
   const known = new Set(old.filter(m=>m.role === "customer").map(m=>m.id));
   const added = item.messages.filter(m=>m.role === "customer" && !known.has(m.id)).length;
   pendingReading = item;
   const outgoing = item.messages.at(-1)?.role === "staff";
-  if (outgoing) showReplyHint("我方已回复，当前分析保留。");
-  else banner(added ? `收到 ${added} 条新来信，当前分析保留。` : "会话内容已更新，当前分析保留。");
+  if (outgoing) {
+    clearNextRoundState();
+    showReplyHint("我方已回复，当前分析保留。");
+  } else if (added > 0) {
+    if (nextRoundJob?.running) {
+      nextRoundJob.count = added;
+      renderNextRoundBar();
+    } else if (currentSiteAutoMode() !== "manual") {
+      clearTimeout(nextRoundTimer);
+      const batchWait = Math.max(dwellMs, 1200);
+      nextRoundJob = { id: crypto.randomUUID(), threadKey: item.context?.threadKey || "", item, count: added, started: performance.now(), running: false, waiting: true, error: "" };
+      banner("");
+      renderNextRoundBar();
+      nextRoundTimer = setTimeout(() => {
+        nextRoundTimer = null;
+        if (pendingReading && pendingReading.messages.at(-1)?.role === "customer") {
+          startNextRoundAnalysis(pendingReading);
+        }
+      }, batchWait);
+    } else {
+      nextRoundJob = { id: crypto.randomUUID(), threadKey: item.context?.threadKey || "", item, count: added, started: performance.now(), running: false, waiting: false, error: "" };
+      banner("");
+      renderNextRoundBar();
+    }
+  } else {
+    banner("会话内容已更新，当前分析保留。");
+  }
   for (const card of cards.values()) {
     // A matching outbound part is the only change that permits continuing the old draft.
     if (!card.result || card.busy || !outgoing ||
@@ -997,8 +1351,11 @@ async function analyze({key, card:item, previous, revision, change, providerSett
   item.attempted = true;
   const started = performance.now();
   const label = revision ? "修订中 " : "分析中 ";
-  const statuses = revision && item.revisionNotice ? [item.status,item.revisionNotice] : [item.status];
-  if (revision && item.revisionNotice) item.revisionNotice.classList.remove("hidden");
+  const statuses = [item.status];
+  if (item.revisionNotice) {
+    item.revisionNotice.textContent = "";
+    item.revisionNotice.classList.add("hidden");
+  }
   const counters = statuses.map(status => {
     status.textContent = label;
     const elapsed = node("span");
@@ -1090,6 +1447,7 @@ async function analyze({key, card:item, previous, revision, change, providerSett
     }
     const learnedStyle = Boolean(revision && result.styleLesson && result.styleLesson.trim());
     if (learnedStyle) styleRuleRevision++;
+    if (revision) clearRevisionDraft(revisionDraftKey(item));
     item.result = result;
     item.restored = false;
     if (!item.reading.translation && item.messages.findLast(m=>m.role === "customer")?.text === item.reading.messages.findLast(m=>m.role === "customer")?.text) {
@@ -1133,16 +1491,23 @@ async function deliver(item,result,copy,index = 0,btn = null) {
     const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
     if (!isCurrent(item) || item.result !== result || tab?.id !== tabId || tab?.url !== pageUrl) throw new Error("会话已切换，请重新核对。");
     const delivery = item.deliveryReading || item.reading;
-    if (loadingContext || (pendingReading && pendingReading !== delivery)) throw new Error("会话已更新，请先核对最新消息。");
+    const sameDeskThread = Boolean(
+      delivery.context?.threadKey &&
+      (!pendingReading || pendingReading.context?.threadKey === delivery.context.threadKey)
+    );
+    if (!copy && !sameDeskThread && (loadingContext || (pendingReading && pendingReading !== delivery))) {
+      throw new Error("会话已更新，请先核对最新消息。");
+    }
     if (copy) await navigator.clipboard.writeText(text);
     else {
       const res = await chrome.tabs.sendMessage(tabId,{type:"FILL_REPLY_BOX",text,
-        context:{site:item.context.site,hash:delivery.context.hash}});
+        context:{site:item.context.site,hash:delivery.context.hash,threadKey:delivery.context.threadKey || ""}});
       if (!res?.ok) throw new Error(res?.reason || "填入失败。");
     }
     flashButton(btn, copy ? "已复制 ✓" : "已填入 ✓");
     const event = eventFor(item,"copied",result,{part});
-    const afterId = Number(delivery.messages.at(-1)?.id);
+    const latestReading = sameDeskThread && pendingReading ? pendingReading : delivery;
+    const afterId = Number(latestReading.messages.at(-1)?.id);
     const intent = item.context.threadKey && Number.isFinite(afterId)
       ? {...event,id:crypto.randomUUID(),afterId,originAction:copy ? "copy" : "fill"} : null;
     if (copy || intent) {
@@ -1219,6 +1584,7 @@ function renderHooks(item, r) {
 function closeSummonMenu() {
   summonMenuOpen = false;
   $("companionSummonPopover")?.classList.add("hidden");
+  $("companionDock")?.classList.remove("summon-open");
   $("companionSummonBtn")?.setAttribute("aria-expanded", "false");
 }
 function renderSummonPopover(item, r, pList) {
@@ -1251,6 +1617,7 @@ function renderSummonPopover(item, r, pList) {
     return row;
   }));
   pop.classList.toggle("hidden", !summonMenuOpen);
+  $("companionDock")?.classList.toggle("summon-open", summonMenuOpen);
   btn.setAttribute("aria-expanded", String(summonMenuOpen));
 }
 async function summonCompanion(card, persona) {
@@ -1281,7 +1648,6 @@ async function summonCompanion(card, persona) {
       if (row?.id) merged.set(row.id, row);
     }
     card.result.perspectiveReactions = [...merged.values()];
-    activeCompanionId = persona.id;
     if (hostname && settings?.siteCompanionOpen?.[hostname] === false) {
       settings.siteCompanionOpen = { ...(settings.siteCompanionOpen || {}), [hostname]: true };
       await chrome.storage.local.set({settings}).catch(() => {});
@@ -1334,111 +1700,87 @@ function renderCompanionDock(item, r) {
   bodyEl?.classList.toggle("collapsed", !open);
   toggleBtn?.setAttribute("aria-expanded", String(open));
   if ($("companionChevron")) $("companionChevron").textContent = open ? "▾" : "▸";
-  if ($("companionTitle")) $("companionTitle").textContent = isDeskSite ? "参谋" : "陪逛";
+  const dockTitle = isDeskSite ? "参谋" : "陪逛";
+  if ($("companionTitle")) $("companionTitle").textContent = reactions.length ? `${dockTitle} · ${reactions.length}` : dockTitle;
 
-  if (!reactions.some(row => row.id === activeCompanionId)) {
-    activeCompanionId = reactions[0]?.id || "";
+  const statusNodes = [];
+  if (busyIds.length) {
+    const names = busyIds.map(id => personaTabName(personas.find(p => p.id === id) || { id })).join("、");
+    statusNodes.push(node("span", `补充 ${names}…`, "readonly-badge"));
+  }
+  tabsEl.replaceChildren(...statusNodes);
+
+  if (!open || !reactions.length) {
+    container.replaceChildren();
+    return;
   }
 
-  const tabNodes = reactions.map((reaction, idx) => {
+  const cardNodes = reactions.map((reaction, idx) => {
     const pMeta = personas.find(p => p.id === reaction.id) || { id: reaction.id, name: reaction.name };
     const color = personaColor(pMeta, idx + 1);
-    const isActive = reaction.id === activeCompanionId;
-    const tab = action("", async () => {
-      activeCompanionId = reaction.id;
-      if (!isCompanionOpen(true) && hostname) {
-        settings.siteCompanionOpen = { ...(settings.siteCompanionOpen || {}), [hostname]: true };
-        await chrome.storage.local.set({settings}).catch(() => {});
-      }
-      renderCompanionDock(item, r);
-      updateAttentionHighlights(item, r);
-    }, "companion-tab" + (isActive ? " active" : ""));
-    tab.setAttribute("role", "tab");
-    tab.setAttribute("aria-selected", String(isActive));
-    tab.style.setProperty("--attn-color", color);
-    tab.style.setProperty("--attn-bg", hexToRgba(color, 0.16));
-    tab.style.setProperty("--attn-border", hexToRgba(color, 0.45));
-    tab.title = reaction.name || pMeta.name || reaction.id;
-    const dot = node("span", "", "attn-dot");
-    tab.append(dot, document.createTextNode(personaTabName(pMeta)));
-    tab.addEventListener("mouseenter", () => {
+    const card = node("section", "", "companion-card");
+    card.style.setProperty("--attn-border", hexToRgba(color, 0.45));
+    card.addEventListener("mouseenter", () => {
       hoveredCompanionId = reaction.id;
       updateAttentionHighlights(item, r);
     });
-    tab.addEventListener("mouseleave", () => {
+    card.addEventListener("mouseleave", () => {
       if (hoveredCompanionId === reaction.id) {
         hoveredCompanionId = "";
         updateAttentionHighlights(item, r);
       }
     });
-    return tab;
+    const head = node("div", "", "companion-card-head");
+    const headLeft = node("div", "", "companion-head-left");
+    headLeft.title = reaction.name || pMeta.name || reaction.id;
+    const dot = node("span", "", "attn-dot");
+    dot.style.setProperty("--attn-color", color);
+    headLeft.append(dot, node("span", personaTabName(pMeta), "companion-name"));
+    if (pMeta?.category) headLeft.append(node("span", pMeta.category, "tag"));
+    const emo = (reaction.emotionZh || "").trim();
+    if (emo) {
+      const badge = node("span", emo, "emotion-badge");
+      badge.style.setProperty("--attn-bg", hexToRgba(color, 0.16));
+      badge.style.setProperty("--attn-border", hexToRgba(color, 0.40));
+      headLeft.append(badge);
+    }
+    const replyText = (reaction.wouldReplyZh || "").trim();
+    const headActions = node("div", "", "companion-head-actions");
+    const borrowBtn = action("借这角度", () => {
+      if (item.busy) return;
+      const parts = replyParts(r);
+      const prevText = parts.slice(r.sentParts || 0).map(p => p.zh).join("\n\n");
+      const cue = `借鉴「${reaction.name || reaction.id}」的视角切入（${reaction.roastZh || ""}${replyText && replyText !== "我不回。" ? "；参考思路：" + replyText : ""}），保留我自己的语气和分寸，重新拟一句属于我的回复`;
+      const change = eventFor(item, "revision_requested", r, {instruction: cue});
+      enqueue(item, prevText, cue, false, change);
+    }, "btn-chip btn-primary-xs");
+    borrowBtn.title = "借这角度让我的分身重写";
+    const saveBtn = action("收藏", () => saveInsight(item, {
+      ...r,
+      thoughtZh: reaction.roastZh || r.thoughtZh,
+      insightZh: reaction.insightZh || reaction.roastZh,
+      actionZh: replyText
+    }, saveBtn, reaction.name), "btn-chip");
+    saveBtn.title = "记入认知库";
+    headActions.append(borrowBtn, saveBtn);
+    head.append(headLeft, headActions);
+    card.append(head);
+    if (reaction.roastZh) card.append(node("p", reaction.roastZh, "companion-roast"));
+    const companionActions = renderActionChips(reaction.actionsZh);
+    if (companionActions) card.append(companionActions);
+    if (replyText && replyText !== "我不回。") {
+      const box = node("div", "", "companion-reply");
+      box.style.setProperty("--attn-border", hexToRgba(color, 0.72));
+      const line = node("p", "");
+      line.append(node("span", "会回：", "companion-reply-label"), document.createTextNode(replyText));
+      box.append(line);
+      card.append(box);
+    } else {
+      card.append(node("span", "换我不回 · 划走", "readonly-badge"));
+    }
+    return card;
   });
-  if (busyIds.length) {
-    const names = busyIds.map(id => personaTabName(personas.find(p => p.id === id) || { id })).join("、");
-    tabNodes.push(node("span", `补充 ${names}…`, "readonly-badge"));
-  }
-  tabsEl.replaceChildren(...tabNodes);
-
-  if (!open) {
-    container.replaceChildren();
-    return;
-  }
-  const activeReaction = reactions.find(row => row.id === activeCompanionId) || reactions[0];
-  if (!activeReaction) {
-    container.replaceChildren();
-    return;
-  }
-  const pMeta = personas.find(p => p.id === activeReaction.id) || { id: activeReaction.id, name: activeReaction.name };
-  const color = personaColor(pMeta, 1);
-  const card = node("section", "", "companion-card");
-  const head = node("div", "", "companion-card-head");
-  const headLeft = node("div", "", "companion-head-left");
-  headLeft.title = activeReaction.name || pMeta.name || activeReaction.id;
-  const dot = node("span", "", "attn-dot");
-  dot.style.setProperty("--attn-color", color);
-  headLeft.append(dot);
-  if (pMeta?.category) headLeft.append(node("span", pMeta.category, "tag"));
-  else headLeft.append(node("span", personaTabName(pMeta), "tag"));
-  const emo = (activeReaction.emotionZh || "").trim();
-  if (emo) {
-    const badge = node("span", emo, "emotion-badge");
-    badge.style.setProperty("--attn-bg", hexToRgba(color, 0.16));
-    badge.style.setProperty("--attn-border", hexToRgba(color, 0.40));
-    headLeft.append(badge);
-  }
-  const replyText = (activeReaction.wouldReplyZh || "").trim();
-  const headActions = node("div", "", "companion-head-actions");
-  const borrowBtn = action("借这角度", () => {
-    if (item.busy) return;
-    const parts = replyParts(r);
-    const prevText = parts.slice(r.sentParts || 0).map(p => p.zh).join("\n\n");
-    const cue = `借鉴「${activeReaction.name || activeReaction.id}」的视角切入（${activeReaction.roastZh || ""}${replyText && replyText !== "我不回。" ? "；参考思路：" + replyText : ""}），保留我自己的语气和分寸，重新拟一句属于我的回复`;
-    const change = eventFor(item, "revision_requested", r, {instruction: cue});
-    enqueue(item, prevText, cue, false, change);
-  }, "btn-chip btn-primary-xs");
-  borrowBtn.title = "借这角度让我的分身重写";
-  const saveBtn = action("收藏", () => saveInsight(item, {
-    ...r,
-    thoughtZh: activeReaction.roastZh || r.thoughtZh,
-    insightZh: activeReaction.insightZh || activeReaction.roastZh,
-    actionZh: replyText
-  }, saveBtn, activeReaction.name), "btn-chip");
-  saveBtn.title = "记入认知库";
-  headActions.append(borrowBtn, saveBtn);
-  head.append(headLeft, headActions);
-  card.append(head);
-  if (activeReaction.roastZh) card.append(node("p", activeReaction.roastZh, "companion-roast"));
-  if (replyText && replyText !== "我不回。") {
-    const box = node("div", "", "companion-reply");
-    box.style.setProperty("--attn-border", hexToRgba(color, 0.72));
-    const line = node("p", "");
-    line.append(node("span", "会回：", "companion-reply-label"), document.createTextNode(replyText));
-    box.append(line);
-    card.append(box);
-  } else {
-    card.append(node("span", "换我不回 · 划走", "readonly-badge"));
-  }
-  container.replaceChildren(card);
+  container.replaceChildren(...cardNodes);
 }
 function render(item,r) {
   const card = item.body;
@@ -1466,6 +1808,15 @@ function render(item,r) {
   renderHooks(item, r);
   renderCompanionDock(item, r);
   updateAttentionHighlights(item, r);
+
+  const relationText = (r.relationZh || "").trim();
+  const selfActions = renderActionChips(r.actionsZh);
+  if (relationText || selfActions) {
+    const metaRow = node("div", "", "relation-actions-row");
+    if (relationText) metaRow.append(node("span", relationText, "relation-badge"));
+    if (selfActions) metaRow.append(selfActions);
+    card.append(metaRow);
+  }
 
   if (parts.length) {
     const zone = node("div","","draft-zone");
@@ -1511,15 +1862,16 @@ function render(item,r) {
 
   if (!parts.length || sent < parts.length) {
     const dock = node("div","","revision-dock");
+    const draftKey = revisionDraftKey(item);
     const submitRevision = text => {
       const revision = text.trim();
       if (!revision || item.busy || submit.disabled) return;
       dock.classList.remove("chips-open");
       submit.disabled = true;
       quickBtns.forEach(b => { b.disabled = true; });
+      notice.textContent = "";
+      notice.classList.add("hidden");
       const change = eventFor(item,"revision_requested",r,{instruction:revision});
-      notice.textContent = "等待修订…";
-      notice.classList.remove("hidden");
       enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
     };
     const chips = node("div","","quick-chips-popover");
@@ -1538,6 +1890,7 @@ function render(item,r) {
     input.placeholder = sent ? "一句中文调整剩余话术…" : "一句中文微调，回车直发…";
     input.maxLength = 600;
     input.setAttribute("aria-label","修改要求");
+    input.value = getRevisionDraft(draftKey);
     const submit = node("button","重写","btn-pill revision-submit");
     submit.type = "submit";
     const notice = node("div","","revision-notice hidden");
@@ -1547,10 +1900,12 @@ function render(item,r) {
 
     let openTimer = null, closeTimer = null, hovering = false;
     const syncInputClass = () => {
+      setRevisionDraft(draftKey, input.value);
       const hasText = Boolean(input.value.trim());
       dock.classList.toggle("has-input", hasText);
       if (hasText) dock.classList.remove("chips-open");
     };
+    if (input.value.trim()) dock.classList.add("has-input");
     const openChips = () => {
       clearTimeout(closeTimer);
       if (!input.value.trim()) dock.classList.add("chips-open");
@@ -1729,6 +2084,7 @@ if ($("companionSummonBtn")) {
     e.stopPropagation();
     summonMenuOpen = !summonMenuOpen;
     $("companionSummonPopover")?.classList.toggle("hidden", !summonMenuOpen);
+    $("companionDock")?.classList.toggle("summon-open", summonMenuOpen);
     $("companionSummonBtn")?.setAttribute("aria-expanded", String(summonMenuOpen));
   };
 }
@@ -1748,8 +2104,13 @@ $("backToPostBtn").onclick = async () => {
 };
 $("scanNowBtn").onclick = () => {
   if (loadingContext) return;
-  if (pendingReading) displayReading(pendingReading,true);
-  else enqueueMissing(false);
+  if (pendingReading) {
+    if (reading?.ready && [...cards.values()].some(c => c.result) && pendingReading.messages.at(-1)?.role === "customer") {
+      startNextRoundAnalysis(pendingReading);
+    } else {
+      displayReading(pendingReading,true);
+    }
+  } else enqueueMissing(false);
 };
 $("readBtn").onclick = async () => {
   const id = tabId, url = pageUrl;

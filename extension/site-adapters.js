@@ -84,7 +84,11 @@ globalThis.sidecarSites = (() => {
 
     function replyInput(context) {
       const current = read();
-      if (!current || current.hash !== context?.hash) return {reason:"会话或客户消息已变化，请重新读取。"};
+      if (!current) return {reason:"当前会话未就绪，请重新读取。"};
+      const sameThread = context?.threadKey
+        ? current.threadKey === context.threadKey
+        : current.hash === context?.hash;
+      if (!sameThread) return {reason:"会话已切换，请重新核对。"};
       const inputs = queryAll(document, view()?.composer).filter(element =>
         visible(element) && !element.disabled && !element.readOnly
       );

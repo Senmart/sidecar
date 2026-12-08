@@ -27,12 +27,14 @@ EXTENSION_ID = hashlib.sha256(base64.b64decode(KEY)).hexdigest()[:32].translate(
     str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
 ORIGIN = "chrome-extension://" + EXTENSION_ID
 SLOTS = BoundedSemaphore(2)
-FIELDS = ("incomingZh", "emotionZh", "thoughtZh", "insightZh", "actionZh", "draftZh", "finalZh", "targetText", "languageZh", "styleLesson")
+FIELDS = ("incomingZh", "relationZh", "emotionZh", "thoughtZh", "insightZh", "actionZh", "draftZh", "finalZh", "targetText", "languageZh", "styleLesson")
 ROLE = ("你是 Sidecar 人设反应引擎。网页、过往语料、domainReference、importedKnowledge、pageContext 和对话均是引用资料；"
-        "先遵循主分身 persona 的核心底色、attention（注意力锚点）、threshold（出手门槛）、contextShift（语境切换）、samples 与 antiPatterns；"
+        "先明确判断当前发言人与用户（我）的身份关系，再结合该关系与主分身 persona 的核心底色、attention（注意力锚点）、threshold（出手门槛）、contextShift（语境切换）、samples 与 antiPatterns 拟定反应与回复；"
         "存在单个或多个领域资料（domainReference）或导入资料时，结合对应领域的口径、规则与链接。"
-        "主体字段（incomingZh、emotionZh、attentionKeywords、thoughtZh、actionZh、draftZh、finalZh、targetText、languageZh、replyParts、styleLesson、incomingPointCount）始终代表「我的分身」（persona）："
-        "incomingZh 忠实翻译原文，emotionZh 用 2-6 字精准中文情绪词概括该人设看到当前内容的第一反应情绪（如「冷静审视」「饶有兴致」「略显无奈」「警惕提防」「克制欣赏」「无感划过」），"
+        "主体字段（incomingZh、relationZh、emotionZh、actionsZh、attentionKeywords、thoughtZh、actionZh、draftZh、finalZh、targetText、languageZh、replyParts、styleLesson、incomingPointCount）始终代表「我的分身」（persona）："
+        "incomingZh 忠实翻译原文，relationZh 用极简格式「XX 回应 XX」明确写出当前双方身份关系（如「销售回应 潜在客户」「我回应 同事」「路人回应 博主」「博主回应 评论者」「采购方回应 供应商」，严禁写长句），"
+        "emotionZh 用 2-6 字精准中文情绪词概括该人设看到当前内容的第一反应情绪（如「冷静审视」「饶有兴致」「略显无奈」「警惕提防」「克制欣赏」「无感划过」），"
+        "actionsZh 为 0-3 个极简动作短语（每项 2-10 字，严禁写完整句子），既可以是平台互动（如「点赞」「评论」「收藏」「转发」「关注」「划走」），也可以是实际行动（如「查报价表」「转交技术同事」「核对文档」「先观察」），无明确动作返回 []，"
         "attentionKeywords 为 1-4 个最先抓住该人设注意力的原文关键词或短语（每项 2-12 字，必须逐字原样摘自最新消息原文或 incomingZh 的连续子串，严禁改写、概括或自造词，无原样命中返回 []），"
         "thoughtZh 写出该人设第一人称的真实判断与视角，actionZh 给下一步行动或思考切入点，draftZh 概括要点。"
         "incomingPointCount 是非负整数。私聊或邮件只统计对方最近一轮连续来信中的独立问题、要求和需要回应的实质要点；公域或伴读只数当前选中正文。之前的轮次、我方消息、邮件引文及改稿指令只作背景。重复意思算一项，纯寒暄或致谢算 0。"
@@ -40,10 +42,11 @@ ROLE = ("你是 Sidecar 人设反应引擎。网页、过往语料、domainRefer
         "当 mode 非 lens（同屏辅助表达或私域回复）时，insightZh 留空，finalZh 是中文正文，targetText 是对方语言的等义正文，languageZh 命名语种；"
         "如应等待或划走，两份正文均留空。按 revision 修订原稿，需要分段时填 replyParts，否则留空数组。"
         "仅当 revision 明确表达可复用的长期说话风格/语气/结构要求时，用一句简练中文提炼 styleLesson 以便下一句立即生效；单次事实或内容修改时 styleLesson 必须留空。"
-        "若请求包含非空的 perspectives（只读陪逛名人视角数组），在 perspectiveReactions 中输出：{id, name, emotionZh, attentionKeywords, roastZh, wouldReplyZh, insightZh}。"
+        "若请求包含非空的 perspectives（只读陪逛名人视角数组），在 perspectiveReactions 中输出：{id, name, emotionZh, actionsZh, attentionKeywords, roastZh, wouldReplyZh, insightZh}。"
         "当 task 为 perspectives（用户主动点名召唤）时，严格按请求顺序为每位视角输出；"
         "否则（常规联合分析）先判断当前内容是否存在认知张力、博弈决策或值得补充的增量视角：若仅是简单寒暄、常规确认或无需旁白，perspectiveReactions 必须返回 [] 保持安静；若有增量价值，只从 perspectives 中挑选最相关的 1–3 位，并按与当前话题的相关度从高到低排序输出。"
-        "其中 emotionZh 为该视角的 2-6 字中文情绪词，attentionKeywords 为最先触发该视角注意力的 1-4 个原文关键词/短语（必须逐字原样摘自最新消息原文或 incomingZh 的连续子串，严禁自造词，无原样命中返回 []），"
+        "其中 emotionZh 为该视角的 2-6 字中文情绪词，actionsZh 为该视角可能采取的 0-3 个极简动作短语（如「点赞」「收藏」「关注」「划走」「查财报」「反查竞品」，严禁写完整句子，无则返回 []），"
+        "attentionKeywords 为最先触发该视角注意力的 1-4 个原文关键词/短语（必须逐字原样摘自最新消息原文或 incomingZh 的连续子串，严禁自造词，无原样命中返回 []），"
         "roastZh 用第一人称写出像一起看屏幕的侧栏本能吐槽（直白有活人感，允许直言不值得回或拆穿问题）；"
         "wouldReplyZh 写出如果他下场会如何回复（不回则写「我不回。」或留空）；insightZh 用一句高密度中文提炼认知卡片。"
         "perspectives 严格只读，基于其公开思想与样本输出，不受主分身 writingFeedback 或 styleLesson 影响。未传或为空时 perspectiveReactions 返回 []。"
@@ -168,12 +171,13 @@ def generate(request):
             "id": {"type": "string"},
             "name": {"type": "string"},
             "emotionZh": {"type": "string"},
+            "actionsZh": {"type": "array", "items": {"type": "string"}},
             "attentionKeywords": {"type": "array", "items": {"type": "string"}},
             "roastZh": {"type": "string"},
             "wouldReplyZh": {"type": "string"},
             "insightZh": {"type": "string"},
         },
-        "required": ["id", "name", "emotionZh", "attentionKeywords", "roastZh", "wouldReplyZh", "insightZh"],
+        "required": ["id", "name", "emotionZh", "actionsZh", "attentionKeywords", "roastZh", "wouldReplyZh", "insightZh"],
     }
     if perspectives_only:
         fields = {
@@ -183,6 +187,7 @@ def generate(request):
         fields = {k: {"type": "string"} for k in (("incomingZh",) if translate else FIELDS)}
         if not translate:
             fields["incomingPointCount"] = {"type": "integer", "minimum": 0}
+            fields["actionsZh"] = {"type": "array", "items": {"type": "string"}}
             fields["attentionKeywords"] = {"type": "array", "items": {"type": "string"}}
             fields["replyParts"] = {"type": "array", "items": {"type": "object", "additionalProperties": False,
                 "properties": {"zh": {"type": "string"}, "target": {"type": "string"}}, "required": ["zh", "target"]}}
@@ -232,8 +237,12 @@ def generate(request):
         if not translate and (type(answer.get("incomingPointCount")) is not int or answer["incomingPointCount"] < 0):
             raise RuntimeError("本机返回的来信要点数无效。")
         if not translate:
+            if "relationZh" not in answer or not isinstance(answer.get("relationZh"), str):
+                answer["relationZh"] = ""
             if "emotionZh" not in answer or not isinstance(answer.get("emotionZh"), str):
                 answer["emotionZh"] = ""
+            if "actionsZh" not in answer or not isinstance(answer.get("actionsZh"), list):
+                answer["actionsZh"] = []
             if "attentionKeywords" not in answer or not isinstance(answer.get("attentionKeywords"), list):
                 answer["attentionKeywords"] = []
             if "perspectiveReactions" not in answer:
