@@ -1,68 +1,147 @@
+<div align="center">
+
 # Sidecar
 
-Chrome 侧栏里的双语表达助手。选一段网页内容，按评论、私聊或邮件场景生成草稿，核对中文含义和目标语言，再复制或填入网页。可以要求「更短」「去追问」，也可以直接写修改意见。
+**Chrome 侧栏里的 AI 原生双语表达副驾与同屏陪逛伙伴**
 
-[稳定版 v0.4.1](https://github.com/Senmart/sidecar/releases/tag/v0.4.1) · [预发布 v0.4.2-alpha.3](https://github.com/Senmart/sidecar/releases/tag/v0.4.2-alpha.3) · [版本历史](docs/history.md) · [变更日志](CHANGELOG.md) · [MIT 许可](LICENSE)
+*上半屏「我的分身」拟稿并实时学习你的说话风格，下半屏「同屏陪逛席」看名人视角吐槽与示范回法，一键「借这角度让我说」。*
 
-<img src="docs/sidebar.png" width="280" alt="Sidecar 在窄侧栏显示示例回复、填入按钮和快捷修订操作">
+[![Version](https://img.shields.io/badge/version-0.4.2--alpha.4-007aff?style=flat-square)](CHANGELOG.md)
+[![Chrome MV3](https://img.shields.io/badge/Chrome-MV3%20Side%20Panel-4285F4?style=flat-square&logo=googlechrome&logoColor=white)](extension/manifest.json)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B%20Zero--Deps-3776AB?style=flat-square&logo=python&logoColor=white)](engine/bridge/server.py)
+[![License: MIT](https://img.shields.io/badge/License-MIT-28cd41?style=flat-square)](LICENSE)
 
-## 安装
+[稳定版 v0.4.1](https://github.com/Senmart/sidecar/releases/tag/v0.4.1) · [预发布入口](https://github.com/Senmart/sidecar/releases) · [快速上手](#快速上手) · [核心架构](#核心架构) · [版本历史](docs/history.md) · [变更日志](CHANGELOG.md)
 
-1. 从对应的 Release 下载扩展 ZIP 并解压。日常使用可选稳定版，体验新功能可选预发布。在 Chrome 的 `chrome://extensions` 开启开发者模式，选择「加载已解压的扩展程序」，选中含 `manifest.json` 的文件夹。
-2. 刷新需要使用的网页，点击工具栏 Sidecar 图标。新站点可在侧栏点「加入白名单」。
-3. 选择场景和人设，选中原文或点刷新，然后点「分析当前对话」。填入后由你核对并发送。翻译和拟稿都会把本次内容交给所选推理通道处理。
+</div>
 
-### 本机优先
+---
 
-装有 Python 3.11+ 和已登录的 Codex CLI 时，下载与你选用的扩展版本对应的源码。在源码根目录启动伴侣并保持进程运行。
+<p align="center">
+  <img src="docs/sidebar.png" width="320" alt="Sidecar 同屏辅助表达：上半屏我的分身草稿与下半屏名人陪逛席">
+  &nbsp;&nbsp;
+  <img src="docs/setup.png" width="320" alt="Sidecar 运行蓝图与双模式新手引导">
+</p>
 
-稳定版 `v0.4.1`
+## 核心特性
 
-```sh
-python3 bridge/server.py
+- **同屏辅助表达（单次多角色联合推理）**：一次请求同步返回「我的分身」双语草稿、名人视角的侧栏吐槽（`roastZh`）与示范回法（`wouldReplyZh`），点击**「借这角度让我说」**即可把大佬切入点喂给分身按你的语气重写，避免本机并发排队。
+- **实时风格闭环**：区分「单次改事」与「长期风格规则」，通过 `/style-rule` 实时落盘，下一句立即生效；他人视角严格锁定只读语料，不污染个人表达基线。
+- **公域零感预热与角色识别**：DOM 层零成本区分「博主本人 / 路人」与回复指向；0ms 本地过滤水评，点开笔记看图即预热主帖与首屏热评并拎出高能评论切口，深滑仅对高价值楼层自动预取。
+- **按站点独立自动策略**：顶栏一键切换并按域名记忆 **高价值自动 / 开页自动 / 仅手动** 三档。
+- **双通道自动路由（本机优先 + 远端兜底）**：优先连接零依赖 Python 伴侣调用本机 `codex exec`（默认 `gpt-6.2-sol` / `low` / `ultrafast`）；离线时自动回落至 OpenAI 兼容接口或 Gemini API（支持轮播图片直传）。
+- **四目录物理隔离**：`extension/`（通用扩展）、`engine/`（伴侣与表达引擎）、`local/`（受 `.gitignore` 保护的私人隔离区）、`docs/`（文档与快照）。
+
+---
+
+## 两种核心工作模式
+
+| 维度 | 模式 1 · 公域同屏陪逛与辅助表达 | 模式 2 · 私域会话跟进（客服 / IM / 邮件） |
+| :--- | :--- | :--- |
+| **适用场景** | 小红书、X (Twitter)、B 站、知乎等公开内容社区 | 客服消息列表、一对一私聊 IM、商务邮件往来 |
+| **上下文策略** | 识别博主/路人身份、0ms 过滤水评、开帖读图即预热 | **不做水评过滤**，完整保留时序消息、来信要点数与收发方向 |
+| **同屏陪逛席** | 默认展开，1–3 位名人侧栏吐槽 +「借这角度让我说」 | 默认折叠专注出稿，遇到商务比价/博弈可一键展开参谋 |
+| **填入与风控** | 点击评论「回复」自动联动焦点，「回主帖」一键切回 | 校验会话路径与最新消息哈希防串窗，支持分段话术追踪 |
+
+---
+
+## 内置陪逛阵容（5 大特质分类 × 真实名人参考）
+
+> 所有陪逛视角均基于公开言行与思维模型基线构建，**只读不可改**，支持勾选 0–3 位同屏参谋，并可一键将洞察记入认知库（`insights.md` + SQLite）。
+
+| 特质分类 | 参考人物 | 思维底色与适用场景 |
+| :--- | :--- | :--- |
+| **系统破局** | Elon Musk | 第一性原理、物理瓶颈与激励结构拆解；适合科技、产品、效率讨论 |
+| **商业逆向** | 查理·芒格 | 逆向避坑、安全边际与长期复利；适合商业决策与**商务谈判参谋** |
+| **高情商表达** | 蔡康永 | 情绪体察、给对方留台阶同时守住立场；适合评论接话与人际沟通 |
+| **个体杠杆** | Naval Ravikant | 特定知识、代码/媒体杠杆与长期主义；适合个人成长与创作思考 |
+| **常识底线** | 罗翔 | 常识理性、程序边界与具体情境类比；适合争议帖降温与稳重表达 |
+
+---
+
+## 核心架构
+
+```mermaid
+flowchart LR
+  Web["网页 / 会话 DOM<br/>(content.js + site-adapters.js)"] -->|"角色标注 / 0ms 初筛 / 读图预热"| Panel["Chrome Side Panel<br/>(sidepanel.js + 24h 缓存)"]
+  Panel -->|"单次多角色联合请求"| Router{"推理路由"}
+  Router -->|"本机优先 (127.0.0.1:8791)"| Bridge["Python 伴侣 (engine/bridge/server.py)<br/>Codex CLI + SQLite / 领域检索"]
+  Router -->|"远端兜底 (background.js)"| Remote["OpenAI 兼容 / Gemini API"]
+  Bridge -->|"主分身草稿 + perspectiveReactions + highValueHooks"| Panel
+  Local["local/ 私人隔离区<br/>(personas / domains / data)"] -.->|"按需挂载（.gitignore 隔离）"| Bridge
 ```
 
-扩展自动检查 `127.0.0.1:8791`。设置页可查看或修改本机模型（默认 `gpt-6.2-sol`）、思考强度（默认 `low`）和服务档位（默认 `ultrafast`）。可用模型和档位取决于本机 Codex 账号与服务商。
+### 目录结构
 
-### 仅用 API
-
-在齿轮设置的「远端兜底」中选择 OpenAI 兼容接口或 Gemini，填写你自己的 API Key 和模型名。兼容接口的地址填到 API 根路径，例如 `https://api.openai.com/v1`。本机伴侣或 CLI 缺席时自动使用这个通道；本机已开始生成时发生的错误会显示在原卡片上。密钥保存在此 Chrome 配置的扩展本地存储中。
-
-## 0.4.2 预发布
-
-- 人设卡支持多领域，视角伴读可保存认知卡片。
-- 领域包可以提供网页、评论及会话的抓取规则。启用图片抓取的站点会在分析时把笔记图片和配文交给所选模型。
-- 侧栏显示最近来信的要点数，首次引导页展示近 24 小时的生成耗时统计。
-
-同一条预发布提供四个 alpha 安装包。`alpha.0` 至 `alpha.2` 是历史扩展快照，`alpha.3` 提供扩展安装包和本机伴侣源码。 [四个安装包与各自标签](docs/history.md#042-alpha-安装包)
-
-## 数据与 原项目
-
-开发版提供公开交流、私聊、邮件与视角伴读四个场景。每张人设卡可选多个已启用的领域；伴读卡片可保存到本机认知库。扩展负责读取当前页，本机伴侣加载领域包提供的站点规则、推理和表达资料。草稿缓存保留 24 小时。伴侣运行时会接收积压的修订、复制等过程记录，存到 `data/core/sidecar.sqlite3`；语料和表达心得使用同目录的 JSON 与 Markdown。可用 `SIDECAR_DATA_DIR` 指定数据根目录。
-
-首次打开侧栏会显示环境检查，可选择本机领域包、其中的资料和站点适配，或手动导入文本及人设 JSON。使用 API 时，选入拟稿的材料会随请求发送。私有站点配置来自本机伴侣，ZIP 仅包含通用扩展文件。
-
-独立版可单独运行。本机领域包可按网站来源配置正文、评论或会话的 DOM 抓取，也可声明会话回复框。规则写在 `local/domains/<领域>/domain.json` 的 `sites[].capture`，由本机伴侣加载。领域包的目录及启用方式见 [domains](local/domains/README.md)。
-
-## 开发与打包
-
-每次交付供使用的开发更新时，同步更新根目录 `VERSION`、`CHANGELOG.md` 和扩展的 `manifest.json`。开发版显示 `0.Y.Z-alpha.N`，同一基础版本按 alpha 号递增。Chrome 的数值版本使用 `0.Y.Z.(N+1)`，例如 `0.4.2-alpha.0` 对应 `0.4.2.1`。打包会校验两种格式，侧栏读取清单中的显示版本。重载后回读 Chrome 中的版本号。
-
-```sh
-python3 -m unittest discover -s bridge -p 'test_*.py' -v
-node --check extension/sidepanel.js
-node --check extension/background.js
-bash scripts/pack-extension.sh
+```text
+sidecar/
+├── extension/              # Chrome MV3 扩展（可独立打包分发，零私有硬编码）
+│   ├── config/             # 内置默认分身、5 类名人视角与通用场景
+│   ├── sidepanel.*         # 同屏工作台 UI、双模式新手引导与调度逻辑
+│   ├── site-adapters.js    # 通用抓取解释器（博主/路人识别、0ms 水评过滤）
+│   └── content.js          # 开帖预热、驻留高价值自动触发与防串窗填入
+├── engine/                 # 本机伴侣与表达引擎
+│   ├── bridge/             # 零依赖 HTTP 服务（server.py）、SQLite 存储（store.py）与单测
+│   ├── core/               # 纯文本表达内核（记忆、摄取、去 AI 腔后处理）
+│   ├── runner/             # 受控自动巡航运行器与脚本
+│   ├── scripts/            # 打包与私有泄露校验脚本（pack-extension.sh）
+│   └── dist/               # 打包输出的纯净扩展 ZIP（.gitignore）
+├── local/                  # 私人隔离区（除 README 外全受 .gitignore 屏蔽）
+│   ├── personas/           # 个人数字分身与定制视角
+│   ├── domains/            # 业务领域包（话术库、规则、站点抓取配置）
+│   └── data/               # sidecar.sqlite3、认知卡片与风格规则沉淀
+└── docs/                   # 界面预览、版本历史与工作流文档
 ```
 
-稳定版扩展 ZIP 位于 `dist/`。
+---
 
-预发布 `v0.4.2-alpha.3`
+## 快速上手
+
+### 1. 加载 Chrome 扩展
+
+1. 从 [Releases](https://github.com/Senmart/sidecar/releases) 下载对应版本的扩展 ZIP 并解压（或直接克隆本仓库）。
+2. 打开 `chrome://extensions`，开启右上角**开发者模式**。
+3. 点击**「加载已解压的扩展程序」**，选择解压目录或仓库中的 `extension/` 文件夹。
+4. 点击浏览器工具栏的 Sidecar 图标，按首次引导完成通道配置。
+
+### 2. 打通推理通道（二选一）
+
+- **方式 A · 本机优先（推荐，已登录 Codex CLI + Python 3.11+）**：
+  ```sh
+  python3 engine/bridge/server.py
+  ```
+  扩展自动连接 `127.0.0.1:8791`（默认 `gpt-6.2-sol` · `low` · `ultrafast`），支持本地 SQLite 记忆沉淀、`/style-rule` 长期风格落盘与 `local/domains/` 领域检索。
+- **方式 B · 仅用远端 API（零本地进程）**：
+  在引导页或齿轮设置的「远端兜底」中选择 **OpenAI 兼容接口** 或 **Gemini**，填入 API Key 即可开箱使用（密钥仅保存在当前 Chrome 扩展本地存储）。
+
+### 3. 日常使用
+
+- 刷新需要陪逛或回复的网页（新站点可点**「加入白名单」**）。
+- 顶栏右侧下拉可按站点单独切换 **高价值自动 / 开页自动 / 仅手动**。
+- 填入回复框前由你核对并手动发送；需要微调时可直接使用底部快捷胶囊（`更短 / 去追问 / 加致歉 / 柔和点`）或输入一句中文要求重写。
+
+---
+
+## 开发、测试与打包
 
 ```sh
+# 1. Python 伴侣与存储单测
 python3 -m unittest discover -s engine/bridge -p 'test_*.py' -v
-node --test engine/tests/*.test.mjs engine/runner/test-*.mjs
+
+# 2. 扩展生命周期与统计单测
+node --test engine/tests/*.test.mjs
+
+# 3. 扩展 JS 语法检查
+node --check extension/sidepanel.js extension/background.js extension/content.js extension/site-adapters.js extension/setup.mjs extension/conversation.mjs
+
+# 4. 打包纯净扩展 ZIP 并执行私有资料防泄露校验
 bash engine/scripts/pack-extension.sh
 ```
 
-预发布扩展 ZIP 位于 `engine/dist/`。开发交付同步递增 `VERSION`、Chrome 清单和变更日志。同一基础版本的预发布指向最高 alpha。
+打包产物输出至 `engine/dist/sidecar-extension-v<VERSION>.zip`，脚本会自动校验 `VERSION`、`extension/manifest.json` 版本一致性及 `local/domains/` 私有隔离边界。
+
+---
+
+## 开源协议
+
+基于 [MIT License](LICENSE) 开源。
