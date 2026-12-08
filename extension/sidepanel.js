@@ -26,7 +26,7 @@ let remoteToken = "";
 let setup;
 let settings, personas, basePersonas = [], localPersonas = [], baseCatalog = [], catalog = [], calibrationLog;
 const domainQuickRevisions = new Map();
-let dwellMs, activeDomain, activeMode = "self", activeSiteLabel = "", isDeskSite = false, styleRuleRevision = 0;
+let dwellMs, activeDomain, pageOrigin = "", activeMode = "self", activeSiteLabel = "", isChatSite = false, styleRuleRevision = 0;
 let tabId, pageUrl, hostname, activeAdapter = "web", context, reading;
 const cards = new Map();
 // Queued and running work belongs to its source conversation across page changes.
@@ -328,7 +328,7 @@ function resolveScene() {
   );
   if (domainScene) return domainScene;
   const list = availableScenes(catalog, activeAdapter).filter(s =>
-    s.mode !== "lens" && (!s.domain || !s.adapter?.startsWith("desk-") || s.domain === activeDomain)
+    s.mode !== "lens" && (!s.domain || s.domain === activeDomain)
   );
   return list.find(s => s.adapter !== "any") || list[0] || catalog[0];
 }
@@ -339,13 +339,13 @@ function currentSiteAutoMode() {
   if (hostname && settings?.siteAutoModes?.[hostname]) {
     return settings.siteAutoModes[hostname];
   }
-  return isDeskSite ? (settings?.autoAnalyze ? "auto" : "manual") : "high";
+  return isChatSite ? (settings?.autoAnalyze ? "auto" : "manual") : "high";
 }
 function isCompanionOpen(hasReactions = false) {
   if (hostname && typeof settings?.siteCompanionOpen?.[hostname] === "boolean") {
     return settings.siteCompanionOpen[hostname];
   }
-  return hasReactions ? true : !isDeskSite;
+  return hasReactions ? true : !isChatSite;
 }
 function updateModeUI() {
   const badge = $("envBadge");
@@ -359,8 +359,8 @@ function updateModeUI() {
     badge.textContent = "非网页";
   } else {
     const site = activeSiteLabel || hostname || "网页";
-    if (isDeskSite) {
-      const view = activeAdapter === "desk-email" ? "邮件" : "会话";
+    if (isChatSite) {
+      const view = activeAdapter.includes("email") ? "邮件" : "会话";
       badge.textContent = `${site} · ${view}`;
     } else if (context?.focusKind === "comment") {
       const who = (context.author || "评论").slice(0, 10);
@@ -540,9 +540,9 @@ async function localReady() {
     const res = await fetch(bridgeUrl + "status", {cache:"no-store", redirect:"error", signal:AbortSignal.timeout(1600)});
     const data = await res.json();
     if (res.ok && data.service === "sidecar") {
-      const catalog = await bridge("catalog", {});
-      status = {...data, domains:catalog.domains, personas:catalog.personas || []};
-      localPersonas = catalog.personas || [];
+      const catalogData = await bridge("catalog", {});
+      status = {...data, sites:catalogData.sites || [], domains:catalogData.domains || [], personas:catalogData.personas || []};
+      localPersonas = catalogData.personas || [];
     }
   } catch { /* A disconnected companion is a supported configuration. */ }
   setup.environment(status, Boolean(remoteToken));
@@ -666,6 +666,10 @@ function updateControls() {
 }
 function knowledgeDomains() {
   return (setup?.selectedDomains?.() || []).filter(d => d.hasKnowledge !== false && (d.files?.length || d.scenes?.length));
+}
+function defaultDomainsForOrigin(origin) {
+  if (!origin) return [];
+  return knowledgeDomains().filter(d => Array.isArray(d.defaultOrigins) && d.defaultOrigins.includes(origin));
 }
 function selfPersonas(enabled) {
   const localSelf = localPersonas.filter(p => p.enabled !== false && p.role === "self");
@@ -791,7 +795,7 @@ function syncCards(manualAnalyze = false) {
     card.el.append(head);
     const unboundKDomains = activeDomain && kDomains.some(d => d.id === activeDomain)
       ? []
-      : kDomains.filter(d => !d.sites?.length);
+      : kDomains;
     if (unboundKDomains.length && !isLens) {
       const pills = node("div","","domain-pills");
       pills.setAttribute("aria-label","该分身挂接的领域知识");
@@ -851,7 +855,7 @@ async function restoreResult(card,manualAnalyze) {
 function shouldAutoTrigger(card) {
   const mode = currentSiteAutoMode();
   if (mode === "manual") return false;
-  if (isDeskSite) return true;
+  if (isChatSite) return true;
   const src = card.context?.triggerSource;
   if (src === "detail-open" || src === "auto-high" || src === "reply-click" || src === "selection") return true;
   if (mode === "auto") return true;
@@ -1308,7 +1312,7 @@ async function refresh() {
   $("whitelistGuideCard")?.classList.add("hidden");
   if ($("liveSitePromptMsg")) $("liveSitePromptMsg").textContent = "";
   if (!tabId || !/^https?:/.test(pageUrl)) {
-    activeDomain = undefined; activeSiteLabel = ""; isDeskSite = false; activeAdapter = "web";
+    activeDomain = undefined; pageOrigin = ""; activeSiteLabel = ""; isChatSite = false; activeAdapter = "web";
     updateModeUI();
     $("sitePill").className = "site-dot muted"; $("sitePill").title = "非网页标签"; banner("打开支持的网页后自动读取。"); return;
   }
@@ -1316,10 +1320,11 @@ async function refresh() {
     const status = await chrome.tabs.sendMessage(tabId,{type:"GET_PAGE_STATUS"});
     if (seq !== tabSequence) return;
     hostname = status.hostname;
-    const desk = status.desk;
-    isDeskSite = Boolean(desk);
+    const chat = Boolean(status.chat ?? status.desk);
+    isChatSite = chat;
+    pageOrigin = status.origin || (() => { try { return new URL(pageUrl).origin; } catch { return ""; } })();
     activeSiteLabel = status.site || hostname;
-    activeDomain = status.domain;
+    activeDomain = defaultDomainsForOrigin(pageOrigin)[0]?.id;
     activeAdapter = status.adapter || "web";
     activeMode = settings.siteModes?.[hostname] || "self";
     bindScene();
@@ -1334,12 +1339,12 @@ async function refresh() {
         $("liveSitePromptPreview").textContent = buildSiteAdapterPrompt(hostname, pageUrl);
       }
     }
-    if (!status.isWhitelisted || (desk && !status.thread)) {
+    if (!status.isWhitelisted || (chat && !status.thread)) {
       reset();
-      banner(desk ? "点开会话后自动读取。" : `${hostname} 未在白名单中。`);
+      banner(chat ? "点开会话后自动读取。" : `${hostname} 未在白名单中。`);
       return;
     }
-    if (!changed && context && (!desk || context.adapter === activeAdapter)) return;
+    if (!changed && context && (!chat || context.adapter === activeAdapter)) return;
     const res = await chrome.tabs.sendMessage(tabId,{type:"SCAN_CURRENT_VIEW"});
     if (seq !== tabSequence) return;
     if (res?.ok) await accept(res.payload);
@@ -1492,11 +1497,11 @@ async function deliver(item,result,copy,index = 0,btn = null) {
     const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
     if (!isCurrent(item) || item.result !== result || tab?.id !== tabId || tab?.url !== pageUrl) throw new Error("会话已切换，请重新核对。");
     const delivery = item.deliveryReading || item.reading;
-    const sameDeskThread = Boolean(
+    const sameChatThread = Boolean(
       delivery.context?.threadKey &&
       (!pendingReading || pendingReading.context?.threadKey === delivery.context.threadKey)
     );
-    if (!copy && !sameDeskThread && (loadingContext || (pendingReading && pendingReading !== delivery))) {
+    if (!copy && !sameChatThread && (loadingContext || (pendingReading && pendingReading !== delivery))) {
       throw new Error("会话已更新，请先核对最新消息。");
     }
     if (copy) await navigator.clipboard.writeText(text);
@@ -1507,7 +1512,7 @@ async function deliver(item,result,copy,index = 0,btn = null) {
     }
     flashButton(btn, copy ? "已复制 ✓" : "已填入 ✓");
     const event = eventFor(item,"copied",result,{part});
-    const latestReading = sameDeskThread && pendingReading ? pendingReading : delivery;
+    const latestReading = sameChatThread && pendingReading ? pendingReading : delivery;
     const afterId = Number(latestReading.messages.at(-1)?.id);
     const intent = item.context.threadKey && Number.isFinite(afterId)
       ? {...event,id:crypto.randomUUID(),afterId,originAction:copy ? "copy" : "fill"} : null;
@@ -1691,7 +1696,7 @@ function renderCompanionDock(item, r) {
     dock.classList.add("quiet");
     toggleBtn?.classList.add("hidden");
     bodyEl?.classList.add("collapsed");
-    const quiet = node("span", isDeskSite ? "参谋静默 · 常规会话无需旁白" : "参谋静默 · 常规内容无需旁白", "companion-quiet-label");
+    const quiet = node("span", isChatSite ? "参谋静默 · 常规会话无需旁白" : "参谋静默 · 常规内容无需旁白", "companion-quiet-label");
     tabsEl.replaceChildren(quiet);
     container.replaceChildren();
     return;
@@ -1703,7 +1708,7 @@ function renderCompanionDock(item, r) {
   bodyEl?.classList.toggle("collapsed", !open);
   toggleBtn?.setAttribute("aria-expanded", String(open));
   if ($("companionChevron")) $("companionChevron").textContent = open ? "▾" : "▸";
-  const dockTitle = isDeskSite ? "参谋" : "陪逛";
+  const dockTitle = isChatSite ? "参谋" : "陪逛";
   if ($("companionTitle")) $("companionTitle").textContent = reactions.length ? `${dockTitle} · ${reactions.length}` : dockTitle;
 
   const statusNodes = [];

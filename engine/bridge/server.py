@@ -372,6 +372,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"samples": store.reply_generation_times(as_of)})
             if self.path == "/catalog":
                 return self.reply(200, {
+                    "sites": store.list_site_adapters(),
                     "domains": store.list_domain_extensions(),
                     "personas": store.list_local_personas(),
                 })

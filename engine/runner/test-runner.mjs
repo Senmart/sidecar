@@ -95,7 +95,7 @@ test('core ingest filters WeChat noise and deduplicates clean samples', () => {
 
 test('core memory matches lorebook keywords, style samples, and contact nodes', () => {
   const entries = [
-    { id: 'lb-1', title: '跨境电商', keywords: ['出海', 'ExampleCo'], channels: ['comment', 'email'], content: '看重现金流与交付确定性。', priority: 2 },
+    { id: 'lb-1', title: '跨境电商', keywords: ['出海', 'Acme'], channels: ['comment', 'email'], content: '看重现金流与交付确定性。', priority: 2 },
     { id: 'lb-2', title: '作息', keywords: ['熬夜'], channels: ['im'], content: '23 点前关灯。', priority: 1 }
   ];
   const matched = matchLorebookEntries(entries, { text: '最近在看独立站出海项目', channel: 'comment' });

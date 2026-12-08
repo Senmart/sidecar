@@ -28,10 +28,12 @@ def core_dir(base_dir: Path | str | None = None) -> Path:
     return data_root(base_dir) / "core"
 
 
-def domain_dir(domain: str, base_dir: Path | str | None = None) -> Path:
+def domain_dir(domain: str, base_dir: Path | str | None = None, *, domains_dir: Path | str | None = None) -> Path:
     if not _DOMAIN_ID_RE.fullmatch(domain):
         raise ValueError("无效领域。")
-    return data_root(base_dir) / "domains" / domain
+    if base_dir is not None:
+        return data_root(base_dir) / "domains" / domain
+    return domains_root(domains_dir) / domain / "runtime"
 
 
 def db_path(base_dir: Path | str | None = None) -> Path:
@@ -461,6 +463,13 @@ def retrieve_core_context(
 _DOMAIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
+def sites_root(sites_dir: Path | str | None = None) -> Path:
+    if sites_dir is not None:
+        return Path(sites_dir)
+    env = os.environ.get("SIDECAR_SITES_DIR")
+    return Path(env) if env else (REPO_ROOT / "local" / "sites")
+
+
 def domains_root(domains_dir: Path | str | None = None) -> Path:
     if domains_dir is not None:
         return Path(domains_dir)
@@ -541,35 +550,80 @@ def discover_domains(domains_dir: Path | str | None = None) -> dict[str, dict]:
     return found
 
 
+def _normalize_origin(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    origin = raw.strip().rstrip("/")
+    if not origin or re.search(r"[\s*?#]", origin):
+        return ""
+    try:
+        url = urlsplit(origin)
+        if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
+                or url.password is not None or url.path or url.query or url.fragment):
+            return ""
+        port = url.port
+    except ValueError:
+        return ""
+    host = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
+    default_port = 443 if url.scheme == "https" else 80
+    return f"{url.scheme}://{host}" + (f":{port}" if port is not None and port != default_port else "")
+
+
+def _parse_site_entry(site: dict, *, fallback_id: str = "") -> dict | None:
+    if not isinstance(site, dict):
+        return None
+    origin = _normalize_origin(site.get("origin"))
+    if not origin:
+        return None
+    raw_kind = str(site.get("kind") or "web").strip()
+    kind = "chat" if raw_kind in ("chat", "desk-chat") else raw_kind
+    entry = {
+        "origin": origin,
+        "label": str(site.get("label") or origin),
+        "kind": kind,
+    }
+    site_id = str(site.get("id") or fallback_id).strip()
+    if site_id and _DOMAIN_ID_RE.fullmatch(site_id):
+        entry["id"] = site_id
+    if isinstance(site.get("capture"), dict):
+        entry["capture"] = site["capture"]
+    if entry["kind"] == "web" and site.get("activation") == "whitelist":
+        entry["activation"] = "whitelist"
+    if site.get("publicOrigin") is True:
+        entry["publicOrigin"] = True
+    return entry
+
+
 def _domain_sites(spec: dict) -> list[dict]:
     sites = []
     for site in spec.get("sites") or []:
-        if not isinstance(site, dict) or not isinstance(site.get("origin"), str):
-            continue
-        origin = site["origin"].rstrip("/")
-        try:
-            url = urlsplit(origin)
-            if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
-                    or url.password is not None or url.path or url.query or url.fragment
-                    or re.search(r"[\s*?#]", origin)):
-                continue
-            port = url.port
-        except ValueError:
-            continue
-        host = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
-        default_port = 443 if url.scheme == "https" else 80
-        origin = f"{url.scheme}://{host}" + (f":{port}" if port is not None and port != default_port else "")
-        entry = {
-            "origin": origin,
-            "label": str(site.get("label") or origin),
-            "kind": str(site.get("kind") or "web"),
-        }
-        if isinstance(site.get("capture"), dict):
-            entry["capture"] = site["capture"]
-        if entry["kind"] == "web" and site.get("activation") == "whitelist":
-            entry["activation"] = "whitelist"
-        sites.append(entry)
+        parsed = _parse_site_entry(site)
+        if parsed:
+            sites.append(parsed)
     return sites
+
+
+def list_site_adapters(sites_dir: Path | str | None = None) -> list[dict]:
+    root = sites_root(sites_dir)
+    if not root.is_dir():
+        return []
+    items: list[dict] = []
+    seen: set[str] = set()
+    for path in sorted(root.glob("*.json"), key=lambda p: p.name.casefold()):
+        if path.name.startswith(".") or not path.is_file():
+            continue
+        data = _read_json(path, {})
+        parsed = _parse_site_entry(data, fallback_id=path.stem)
+        if not parsed:
+            continue
+        site_id = parsed.get("id") or path.stem
+        if not _DOMAIN_ID_RE.fullmatch(site_id) or site_id in seen:
+            continue
+        seen.add(site_id)
+        parsed["id"] = site_id
+        parsed["filePath"] = str(path.resolve())
+        items.append(parsed)
+    return items
 
 
 def list_domain_extensions(domains_dir: Path | str | None = None) -> list[dict]:
@@ -594,6 +648,12 @@ def list_domain_extensions(domains_dir: Path | str | None = None) -> list[dict]:
             if isinstance(pair, (list, tuple)) and len(pair) == 2 and pair[0] and pair[1]
         ]
         sites = _domain_sites(spec)
+        default_origins = list(dict.fromkeys(
+            origin for origin in (
+                [_normalize_origin(o) for o in (spec.get("defaultOrigins") or [])]
+                + [s["origin"] for s in sites]
+            ) if origin
+        ))
         base: Path = spec["_dir"].resolve()
         library_rel = spec.get("replyLibrary")
         rules_rel = spec.get("rulesFile")
@@ -604,6 +664,7 @@ def list_domain_extensions(domains_dir: Path | str | None = None) -> list[dict]:
                     p for p in base.rglob("*")
                     if p.is_file() and p.resolve().is_relative_to(base) and p.name != "domain.json"
                     and not any(part.startswith(".") for part in p.relative_to(base).parts)
+                    and p.relative_to(base).parts[0] != "runtime"
                     and p.suffix.lower() in (".md", ".txt", ".json", ".pdf")
                 ),
                 key=lambda p: (p.name.casefold(), str(p.relative_to(base)).casefold()),
@@ -623,6 +684,8 @@ def list_domain_extensions(domains_dir: Path | str | None = None) -> list[dict]:
             "id": domain_id,
             "label": str(spec.get("label") or domain_id),
             "dirPath": str(base),
+            "runtimeDir": str(base / "runtime"),
+            "defaultOrigins": default_origins,
             "hasKnowledge": bool(files or library_rel or rules_rel or spec.get("links")),
             "scenes": scenes,
             "quickRevisions": quick,
@@ -725,7 +788,12 @@ def retrieve_domain_context(
     if isinstance(links, dict) and links:
         out["links"] = {str(k): str(v) for k, v in links.items() if isinstance(k, str) and isinstance(v, str)}
 
-    pricing = _retrieve_domain_pricing(domain_id, query, base_dir=None if domains_dir is None else Path(domains_dir).parent / "data")
+    pricing = _retrieve_domain_pricing(
+        domain_id,
+        query,
+        domains_dir=domains_dir,
+        base_dir=None if domains_dir is None else Path(domains_dir).parent / "data",
+    )
     if pricing:
         out["pricing"] = pricing
 
@@ -743,12 +811,16 @@ def _retrieve_domain_pricing(
     query: str,
     *,
     base_dir: Path | str | None = None,
+    domains_dir: Path | str | None = None,
     limit: int = 6,
 ) -> dict:
     if not _PRICING_TRIGGER_RE.search(query or ""):
         return {}
-    ddir = domain_dir(domain_id, base_dir)
-    if not ddir.is_dir():
+    candidates = [domains_root(domains_dir) / domain_id / "runtime"]
+    if base_dir is not None:
+        candidates.append(data_root(base_dir) / "domains" / domain_id)
+    ddir = next((p for p in candidates if p.is_dir() and any(p.glob("*-models.json"))), None)
+    if ddir is None:
         return {}
     model_files = sorted(ddir.glob("*-models.json"))
     if not model_files:

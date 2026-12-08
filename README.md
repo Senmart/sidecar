@@ -36,9 +36,9 @@
 
 ## 两种核心工作模式
 
-| 维度 | 模式 1 · 公域同屏陪逛与辅助表达 | 模式 2 · 私域会话跟进（客服 / IM / 邮件） |
+| 维度 | 模式 1 · 公域同屏陪逛与辅助表达 | 模式 2 · 私域会话跟进（IM / 邮件 / 客服） |
 | :--- | :--- | :--- |
-| **适用场景** | 小红书、X (Twitter)、B 站、知乎等公开内容社区 | 客服消息列表、一对一私聊 IM、商务邮件往来 |
+| **适用场景** | 小红书、X (Twitter)、B 站、知乎等公开内容社区 | 一对一私聊 IM、商务邮件往来、客服会话工作台 |
 | **上下文策略** | 识别博主/路人身份、0ms 过滤水评、开帖读图即预热 | **不做水评过滤**，完整保留时序消息、来信要点数与收发方向 |
 | **同屏陪逛席** | 默认展开，1–3 位名人侧栏吐槽 +「借这角度让我说」 | 默认折叠专注出稿，遇到商务比价/博弈可一键展开参谋 |
 | **填入与风控** | 点击评论「回复」自动联动焦点，「回主帖」一键切回 | 校验会话路径与最新消息哈希防串窗，支持分段话术追踪 |
@@ -68,28 +68,29 @@ flowchart LR
   Router -->|"本机优先 (127.0.0.1:8791)"| Bridge["Python 伴侣 (engine/bridge/server.py)<br/>Codex CLI + SQLite / 领域检索"]
   Router -->|"远端兜底 (background.js)"| Remote["OpenAI 兼容 / Gemini API"]
   Bridge -->|"主分身草稿 + perspectiveReactions + highValueHooks"| Panel
-  Local["local/ 私人隔离区<br/>(personas / domains / data)"] -.->|"按需挂载（.gitignore 隔离）"| Bridge
+  Local["local/ 三层自定义隔离区<br/>(sites / personas / domains)"] -.->|"按需挂载（.gitignore 隔离）"| Bridge
 ```
 
 ### 目录结构
 
 ```text
 sidecar/
-├── extension/              # Chrome MV3 扩展（可独立打包分发，零私有硬编码）
-│   ├── config/             # 内置默认分身、5 类名人视角、通用场景与个人站点定制提示词
+├── extension/              # 通用 Chrome MV3 扩展（零私人业务与站点硬编码）
+│   ├── config/             # 内置默认分身、5 类名人视角、通用场景与站点定制提示词
 │   ├── sidepanel.*         # 同屏工作台 UI、双模式新手引导与调度逻辑
-│   ├── site-adapters.js    # 通用抓取解释器（博主/路人识别、0ms 水评过滤）
+│   ├── site-adapters.js    # 通用抓取解释器（公域 web / 私域 chat）
 │   └── content.js          # 开帖预热、驻留高价值自动触发与防串窗填入
-├── engine/                 # 本机伴侣与表达引擎
+├── engine/                 # 通用本机伴侣与表达引擎
 │   ├── bridge/             # 零依赖 HTTP 服务（server.py）、SQLite 存储（store.py）与单测
 │   ├── core/               # 纯文本表达内核（记忆、摄取、去 AI 腔后处理）
 │   ├── runner/             # 受控自动巡航运行器与脚本
 │   ├── scripts/            # 打包与私有泄露校验脚本（pack-extension.sh）
 │   └── dist/               # 打包输出的纯净扩展 ZIP（.gitignore）
-├── local/                  # 私人隔离区（标配小红书示例外，其余业务包全受 .gitignore 屏蔽）
-│   ├── personas/           # 个人数字分身与定制视角
-│   ├── domains/            # 业务领域包（含标配 xiaohongshu/domain.json 示例及私密域）
-│   └── data/               # sidecar.sqlite3、认知卡片与风格规则沉淀
+├── local/                  # 三层个人自定义隔离区（除标配小红书示例外全受 .gitignore 屏蔽）
+│   ├── sites/              # 站点适配（可开发）：一站点一文件，含标配 xiaohongshu.json
+│   ├── personas/           # 人设风格（可微调）：个人数字分身与定制视角
+│   ├── domains/            # 业务资料包（可迭代）：话术/规则/默认关联站点 + runtime/ 运行数据
+│   └── data/core/          # 通用运行底库（sidecar.sqlite3、全局认知卡片与风格规则）
 └── docs/                   # 界面预览、版本历史、定制站点提示词与工作流文档
 ```
 

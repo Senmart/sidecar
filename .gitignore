@@ -6,10 +6,9 @@ __pycache__/
 dist/
 engine/dist/
 local/data/
+local/sites/*.json
+!local/sites/xiaohongshu.json
 local/domains/*/
-!local/domains/xiaohongshu/
-local/domains/xiaohongshu/*
-!local/domains/xiaohongshu/domain.json
 local/personas/*.json
 local/personas/*/
 *.sqlite3

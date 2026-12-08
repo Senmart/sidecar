@@ -43,8 +43,14 @@ names = [
 files = [source / name for name in names]
 markers = set()
 private_hashes = set()
+for site_file in (root / "local" / "sites").glob("*.json"):
+    site = json.loads(site_file.read_text())
+    if site.get("origin") and site.get("publicOrigin") is not True:
+        markers.add(site["origin"])
+        private_hashes.add(hashlib.sha256(site_file.read_bytes()).digest())
 for manifest in (root / "local" / "domains").glob("*/domain.json"):
     domain = json.loads(manifest.read_text())
+    markers.update(origin for origin in domain.get("defaultOrigins", []) if isinstance(origin, str) and origin)
     markers.update(site["origin"] for site in domain.get("sites", []) if site.get("origin") and site.get("publicOrigin") is not True)
     markers.update(scene["id"] for scene in domain.get("scenes", []) if scene.get("id"))
     for asset in manifest.parent.rglob("*"):

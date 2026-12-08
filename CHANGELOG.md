@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.4-alpha.1] - 2026-12-08
+
+- 彻底解耦站点适配与业务资料包，将 `local/` 拆为三层自定义能力：`sites/`（可开发站点适配，标配 `xiaohongshu.json`）、`personas/`（可微调人设风格）、`domains/`（可迭代业务资料包，自带 `runtime/` 运行数据目录与松耦合 `defaultOrigins` 默认关联）。
+- 通用框架（`extension/` + `engine/`）清理所有私域 `desk` 与私人业务硬编码，私域会话类型统一为 `chat`（向下兼容旧 `desk-chat`），引导页拆出「本机站点适配」与「本机业务资料包」双卡片，跨站点可按需挂载任意业务资料包。
+
 ## [0.4.4-alpha.0] - 2026-12-08
 
 - 本机与远端调用逐次记录开始、成功、失败、超时和用量（通道提供时）。保留文本请求、完整生成内容，以及联合与单独点名的参谋回复。远端记录可在本机伴侣恢复后补同步。

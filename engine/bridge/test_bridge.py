@@ -153,8 +153,67 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(domain["sites"], [
                 {"origin": "https://example.com", "label": "https://example.com", "kind": "web",
                  "capture": capture, "activation": "whitelist"},
-                {"origin": "https://desk.example.com", "label": "https://desk.example.com", "kind": "desk-chat"},
+                {"origin": "https://desk.example.com", "label": "https://desk.example.com", "kind": "chat"},
             ])
+
+    def test_decoupled_site_adapters_default_origins_and_domain_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sites_dir = root / "sites"
+            sites_dir.mkdir()
+            capture_web = {"blocks": [{"target": "article", "body": ".content"}]}
+            (sites_dir / "social.json").write_text(json.dumps({
+                "id": "social",
+                "origin": "https://social.example.com/",
+                "publicOrigin": True,
+                "label": "示例社区",
+                "kind": "web",
+                "activation": "whitelist",
+                "capture": capture_web,
+            }, ensure_ascii=False), encoding="utf-8")
+            (sites_dir / "desk.json").write_text(json.dumps({
+                "id": "desk",
+                "origin": "https://desk.example.com",
+                "label": "客服台",
+                "kind": "chat",
+                "capture": {"views": []},
+            }, ensure_ascii=False), encoding="utf-8")
+
+            listed_sites = {s["id"]: s for s in store.list_site_adapters(sites_dir=sites_dir)}
+            self.assertEqual(set(listed_sites), {"social", "desk"})
+            self.assertEqual(listed_sites["social"]["origin"], "https://social.example.com")
+            self.assertTrue(listed_sites["social"]["publicOrigin"])
+            self.assertEqual(listed_sites["desk"]["kind"], "chat")
+
+            domains_dir = root / "domains"
+            biz = domains_dir / "acme"
+            (biz / "runtime").mkdir(parents=True)
+            (biz / "RULES.md").write_text("简短报价。", encoding="utf-8")
+            (biz / "runtime" / "style-lessons.md").write_text("- [global/me] 少废话\n", encoding="utf-8")
+            (biz / "runtime" / "acme-models.json").write_text(json.dumps({
+                "source": "https://acme.example/models",
+                "date": "2026-12-08",
+                "models": [["gpt-6.2-sol", "Chat", "$1.00 input"]],
+            }), encoding="utf-8")
+            (biz / "domain.json").write_text(json.dumps({
+                "id": "acme",
+                "label": "Acme 业务",
+                "rulesFile": "RULES.md",
+                "defaultOrigins": ["https://desk.example.com/"],
+            }, ensure_ascii=False), encoding="utf-8")
+
+            [dom] = store.list_domain_extensions(domains_dir=domains_dir)
+            self.assertEqual(dom["defaultOrigins"], ["https://desk.example.com"])
+            self.assertEqual(dom["files"], ["RULES.md"])
+            self.assertEqual(dom["runtimeDir"], str((biz / "runtime").resolve()))
+
+            ctx = store.retrieve_domain_context("acme", "请问 gpt-6.2-sol 报价多少？", domains_dir=domains_dir)
+            self.assertIn("pricing", ctx)
+            self.assertTrue(any("gpt-6.2-sol" in item for item in ctx["pricing"]["items"]))
+
+            with patch.dict("os.environ", {"SIDECAR_DOMAINS_DIR": str(domains_dir)}):
+                self.assertEqual(store.domain_dir("acme"), (biz / "runtime"))
+                self.assertIn("少废话", store.read_guidance("public", "me", domain="acme"))
 
     def test_domain_discovery_reply_library_and_isolated_guidance(self):
         with tempfile.TemporaryDirectory() as tmp:

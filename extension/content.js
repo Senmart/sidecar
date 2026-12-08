@@ -7,15 +7,15 @@
   let savedDelay;
   let isWhitelisted = false;
   let siteAdapters = [];
-  let desk = null;
+  let chat = null;
   let web = null;
-  let deskTimer;
+  let chatTimer;
   let retired = false;
   function configureSite() {
     if (!contextActive()) return;
-    desk = globalThis.sidecarSites.conversation(siteAdapters);
+    chat = globalThis.sidecarSites.conversation(siteAdapters);
     web = globalThis.sidecarSites.web(siteAdapters);
-    isWhitelisted = Boolean(desk) || matchesWhitelist(location.hostname, settings.whitelist);
+    isWhitelisted = Boolean(chat) || matchesWhitelist(location.hostname, settings.whitelist);
     lastReading = null;
     lastTriggeredEl = null;
     seenHashes.clear();
@@ -383,20 +383,20 @@
       mutationObserver.disconnect();
       mutationObserver = null;
     }
-    clearTimeout(deskTimer);
-    deskTimer = null;
+    clearTimeout(chatTimer);
+    chatTimer = null;
   }
 
   function startObserving() {
     stopObserving();
     if (!isWhitelisted) return;
-    if (desk) {
+    if (chat) {
       const scan = () => {
-        if (deskTimer) return;
-        deskTimer = setTimeout(() => {
-          deskTimer = null;
+        if (chatTimer) return;
+        chatTimer = setTimeout(() => {
+          chatTimer = null;
           if (!contextActive()) return;
-          const next = desk?.read();
+          const next = chat?.read();
           if (next && (next.hash !== lastReading?.hash || next.translations !== lastReading?.translations)) sendContext(next, "page");
         }, 180);
       };
@@ -411,7 +411,7 @@
   }
 
   function onMouseUp() {
-    if (!isWhitelisted || !contextActive() || desk) return;
+    if (!isWhitelisted || !contextActive() || chat) return;
     const sel = window.getSelection();
     const selectedText = cleanText(sel ? sel.toString() : "", 650);
     if (selectedText.length < 6) return;
@@ -443,7 +443,7 @@
   document.addEventListener("mouseup", onMouseUp);
 
   function onDocumentClick(event) {
-    if (!isWhitelisted || !contextActive() || desk || !web?.replyTrigger) return;
+    if (!isWhitelisted || !contextActive() || chat || !web?.replyTrigger) return;
     const trigger = event.target instanceof Element ? event.target.closest(web.replyTrigger) : null;
     if (!trigger) return;
     const commentEl = trigger.closest(web.selector);
@@ -456,7 +456,7 @@
   document.addEventListener("click", onDocumentClick, true);
 
   function scanCurrentView() {
-    if (desk) return desk.read();
+    if (chat) return chat.read();
     const site = detectSite();
     const sel = cleanText(window.getSelection()?.toString() || "", 650);
     if (sel.length >= 6) {
@@ -547,9 +547,9 @@
   }
 
   function fillReplyBox(text, context) {
-    const sameDeskThread = Boolean(desk && context?.threadKey && lastReading?.threadKey === context.threadKey);
-    if (!sameDeskThread && context?.hash && lastReading?.hash !== context.hash) return {ok:false, reason:"页面内容已变化，请重新读取。"};
-    const target = desk ? desk.replyInput(context) : {input:findReplyInput()};
+    const sameChatThread = Boolean(chat && context?.threadKey && lastReading?.threadKey === context.threadKey);
+    if (!sameChatThread && context?.hash && lastReading?.hash !== context.hash) return {ok:false, reason:"页面内容已变化，请重新读取。"};
+    const target = chat ? chat.replyInput(context) : {input:findReplyInput()};
     if (target.reason) return {ok:false, reason:target.reason};
     const input = target.input;
     if (!input) {
@@ -579,8 +579,9 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === "GET_PAGE_STATUS") {
-      sendResponse({ hostname: location.hostname, url: location.href, isWhitelisted, site: desk?.label || web?.label || detectSite(),
-        desk:Boolean(desk), domain:desk?.domain, adapter:desk?.adapter() || "web", thread:desk?.thread() });
+      sendResponse({ hostname: location.hostname, origin: location.origin, url: location.href, isWhitelisted,
+        site: chat?.label || web?.label || detectSite(),
+        chat:Boolean(chat), adapter:chat?.adapter() || "web", thread:chat?.thread() });
       return true;
     }
     if (msg.type === "SCAN_CURRENT_VIEW") {

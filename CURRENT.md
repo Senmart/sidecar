@@ -3,14 +3,15 @@
 > Updated: 2026-12-08 (UTC+8) | Scope: sidecar | Limit: <=50 lines
 
 ## 在途推进
-- 当前版本：`v0.4.3`（同会话双轮分析与安全填入、微调暂存、身份关系与行动短语、参谋竖排及原生网页高亮）。
-- 开发版 `v0.4.4-alpha.0` 增加本机与远端逐次调用日志，保存文本请求、分身与参谋的完整生成内容、状态、耗时及通道返回的用量。
-- 顶层结构收拢为 4 个目录：`extension/`（Chrome 扩展）、`engine/`（`bridge / core / runner / config / scripts / tests / dist`）、`local/`（统一私人隔离区：`personas / domains / data`）、`docs/`。
+- 当前版本：`v0.4.4-alpha.1`（站点适配与业务资料包彻底解耦；`local/` 拆为三层自定义能力；通用框架剥离私人业务与 `desk` 硬编码）。
+- 顶层结构：`extension/`（通用 Chrome 扩展）、`engine/`（通用伴侣与引擎）、`local/`（三层自定义：`sites / personas / domains` + `data/core`）、`docs/`。
 - 推理通道采用「本机 `codex exec` 优先 + API Key 自动兜底」双模式；默认本机参数为 `gpt-6.2-sol` / 思考强度 `low` / 服务档位 `ultrafast`（超快）。
 
 ## 关键活事实
-- 扩展入口：`extension/`（经 `bash engine/scripts/pack-extension.sh` 打包至 `engine/dist/`，含私有泄露校验）。
+- 扩展入口：`extension/`（经 `bash engine/scripts/pack-extension.sh` 打包至 `engine/dist/`，含 `local/sites` 与 `local/domains` 双重私有泄露校验）。
 - 本机伴侣：`python3 engine/bridge/server.py`（默认 `127.0.0.1:8791`，仅依赖 Python 标准库）。
-- 单次多角色联合推理：一次请求同步返回「我的分身」主稿（含 `emotionZh` 与 `attentionKeywords`）、`perspectiveReactions`（含情绪词、注意力关键词、只读吐槽与示范回法）与 `highValueHooks`（高能评论切口）；支持「借这角度让我说」由分身重写。
-- 陪逛人设：`local/personas/*.json` 与 `extension/config/personas/*.json` 采用一人设一文件管理（含分身 `me.json`/`rational.json` 及 5 大特质分类名人视角）。
-- 站点策略：公域（如小红书）区分博主/路人、0ms 过滤水评、开帖读图预热；会话页面保留独立会话状态机与防串窗填入，默认折叠陪逛席。
+- `local/` 三层自定义结构：
+  - `local/sites/`（可开发）：一站点一文件，仅管 DOM 抓取与填入（`xiaohongshu.json` 为标配公开示例，个人/私域站点如 `zhihu.json`、`demo-desk.json` 受 `.gitignore` 隔离）。
+  - `local/personas/`（可微调）：一人设一文件，管理个人分身与陪逛视角。
+  - `local/domains/`（可迭代）：纯业务资料包（话术、规则、附件、`defaultOrigins` 默认关联站点），且每个业务的运行数据（`style-lessons.md`、`*-models.json`、优化记录等）直接沉淀在 `local/domains/<domain>/runtime/` 中。
+- 单次多角色联合推理：同步返回分身主稿、参谋反应与高能评论切口，支持跨站点按需挂载任意业务资料包。

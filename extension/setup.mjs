@@ -51,20 +51,47 @@ export function setupGuide({
   check,
   navigate,
 }) {
-  let state = {domains:{}, docs:[], library:null, personaFile:"", done:false, revision:""};
+  let state = {sites:{}, domains:{}, docs:[], library:null, personaFile:"", done:false, revision:""};
+  let siteInventory = [];
   let inventory = [];
   let connected = false;
   let pending = Promise.resolve();
 
+  function legacyEnabledOrigins() {
+    const origins = new Set();
+    for (const entry of Object.values(state.domains || {})) {
+      if (entry && Array.isArray(entry.sites)) {
+        for (const origin of entry.sites) origins.add(origin);
+      }
+    }
+    return origins;
+  }
+  function chosenSite(site) {
+    if (Object.hasOwn(state.sites || {}, site.id)) return Boolean(state.sites[site.id]);
+    if (legacyEnabledOrigins().has(site.origin)) return true;
+    return site.activation === "whitelist";
+  }
+  function selectedSites() { return siteInventory.filter(chosenSite); }
   function chosenDomain(domain) {
-    if (Object.hasOwn(state.domains, domain.id)) return state.domains[domain.id];
-    const sites = domain.sites.filter(site => site.activation === "whitelist").map(site => site.origin);
-    return sites.length ? {files:[],sites} : null;
+    if (Object.hasOwn(state.domains || {}, domain.id)) return state.domains[domain.id];
+    return null;
   }
   function selectedDomains() { return inventory.filter(chosenDomain); }
   function adapters() {
-    return selectedDomains().flatMap(d => d.sites.filter(s => chosenDomain(d).sites.includes(s.origin))
-      .map(site => ({...site,domain:d.id})));
+    const byOrigin = new Map();
+    for (const site of selectedSites()) {
+      const {id: _id, filePath: _fp, publicOrigin: _po, ...cfg} = site;
+      byOrigin.set(site.origin, cfg);
+    }
+    for (const d of selectedDomains()) {
+      const chosen = chosenDomain(d);
+      for (const site of d.sites || []) {
+        if (!byOrigin.has(site.origin) && (!Array.isArray(chosen?.sites) || chosen.sites.includes(site.origin))) {
+          byOrigin.set(site.origin, site);
+        }
+      }
+    }
+    return [...byOrigin.values()];
   }
   function write(values) {
     pending = pending.catch(()=>{}).then(() => chrome.storage.local.set(values));
@@ -101,6 +128,23 @@ export function setupGuide({
     byId("setupModelInput").value = cfg.model || "";
     byId("setupBaseUrlGroup").classList.toggle("hidden", byId("setupProviderSelect").value === "gemini");
   }
+  function renderSites() {
+    const card = byId("setupSitesCard");
+    const list = byId("setupSitesList");
+    if (!card || !list) return;
+    list.replaceChildren();
+    const visible = connected && siteInventory.length > 0;
+    card.classList.toggle("hidden", !visible);
+    if (!visible) return;
+    for (const s of siteInventory) {
+      const kindLabel = s.kind === "chat" ? "私域会话" : "公域网页";
+      const hint = `${s.origin} · ${kindLabel}`;
+      list.append(checkbox(s.label, chosenSite(s), async on => {
+        state.sites = {...(state.sites || {}), [s.id]: on};
+        await changed();
+      }, "domain-check-item", hint));
+    }
+  }
   function renderDomains() {
     const card = byId("setupDomainsCard");
     const list = byId("setupDomainsList");
@@ -110,27 +154,14 @@ export function setupGuide({
     if (!visible) return;
     for (const d of inventory) {
       const chosen = chosenDomain(d);
-      const pathHint = d.dirPath ? `所在文件夹：${d.dirPath}` : "";
+      const originsText = d.defaultOrigins?.length ? `默认站点：${d.defaultOrigins.join("、")}` : "按需手动挂载";
+      const pathHint = d.dirPath ? `${originsText} · ${d.dirPath}` : originsText;
       list.append(checkbox(d.label, Boolean(chosen), async on => {
-        if (on) state.domains[d.id] = {files:[...d.files],sites:d.sites.map(s => s.origin)};
+        if (on) state.domains[d.id] = {files:[...d.files]};
         else state.domains[d.id] = null;
         await changed();
       }, "domain-check-item", pathHint));
       if (!chosen) continue;
-      if (d.sites.length) {
-        const groupLabel = document.createElement("div");
-        groupLabel.className = "domain-group-label";
-        groupLabel.textContent = "站点适配（网页正文或会话）";
-        list.append(groupLabel);
-        for (const s of d.sites) {
-          list.append(checkbox(s.label, chosen.sites.includes(s.origin), async on => {
-            state.domains[d.id] = chosen;
-            chosen.sites = chosen.sites.filter(v => v !== s.origin);
-            if (on) chosen.sites.push(s.origin);
-            await changed();
-          }, "domain-check-item domain-child", s.origin));
-        }
-      }
       if (d.files.length) {
         const groupLabel = document.createElement("div");
         groupLabel.className = "domain-group-label";
@@ -144,9 +175,9 @@ export function setupGuide({
         });
         for (const f of sortedFiles) {
           const role = d.fileRoles?.[f] || (f.endsWith(".pdf") ? "PDF 附件资料" : "参考文档");
-          list.append(checkbox(f, chosen.files.includes(f), async on => {
+          list.append(checkbox(f, (chosen.files || []).includes(f), async on => {
             state.domains[d.id] = chosen;
-            chosen.files = chosen.files.filter(v => v !== f);
+            chosen.files = (chosen.files || []).filter(v => v !== f);
             if (on) chosen.files.push(f);
             await changed();
           }, "domain-check-item domain-child", role));
@@ -155,6 +186,7 @@ export function setupGuide({
     }
   }
   function render() {
+    renderSites();
     renderDomains();
     const grid = byId("setupSitesGrid");
     grid.replaceChildren();
@@ -171,15 +203,17 @@ export function setupGuide({
     setText("importPersonasStatus", state.personaFile || "使用内置 "+getPersonas().length+" 个人设");
     byId("clearLibBtn").classList.toggle("hidden", !state.library);
     byId("clearDocsBtn").classList.toggle("hidden", !state.docs.length);
-    const domainCount = connected ? selectedDomains().length : Object.values(state.domains).filter(Boolean).length;
+    const siteCount = connected ? selectedSites().length : Object.values(state.sites || {}).filter(Boolean).length;
+    const domainCount = connected ? selectedDomains().length : Object.values(state.domains || {}).filter(Boolean).length;
     const importedCount = state.docs.length + Number(Boolean(state.library));
     setText("envPrivacyDesc",
-      `当前边界：本机伴侣 ${connected ? "已连" : "未连"} · 启用领域包 ${domainCount} 个 · 浏览器导入资料 ${importedCount} 份。拟稿内容会经本机 Codex 或所配置的远端 API 处理。`);
+      `当前边界：本机伴侣 ${connected ? "已连" : "未连"} · 站点适配 ${siteCount} 个 · 业务资料包 ${domainCount} 个 · 浏览器导入资料 ${importedCount} 份。拟稿内容会经本机 Codex 或所配置的远端 API 处理。`);
     const preview = byId("setupSitePromptPreview");
     if (preview && getSitePrompt) preview.textContent = getSitePrompt(byId("setupSiteInput")?.value.trim());
   }
   function environment(status, hasKey) {
     connected = Boolean(status);
+    siteInventory = status?.sites || [];
     inventory = status?.domains || [];
     const cli = Boolean(status?.codex);
     const ready = cli || hasKey;
@@ -304,8 +338,8 @@ export function setupGuide({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
   return {
-    restore(saved) { if (saved) state={...state,...saved}; },
-    selectedDomains, environment,
+    restore(saved) { if (saved) state={...state,...saved,sites:{...(saved.sites||{})},domains:{...(saved.domains||{})}}; },
+    selectedSites, selectedDomains, environment,
     reconcile,
     get done() {return state.done;},
     get revision() {return state.revision;},

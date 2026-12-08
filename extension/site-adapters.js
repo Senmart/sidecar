@@ -1,4 +1,4 @@
-// Interpret local domain capture rules inside the content script's isolated world.
+// Interpret local site capture rules inside the content script's isolated world.
 globalThis.sidecarSites = (() => {
   function queryAll(root, selector) {
     if (!selector) return [];
@@ -17,7 +17,11 @@ globalThis.sidecarSites = (() => {
   }
 
   function match(configs, kind) {
-    return configs.find(config => config?.kind === kind && config.origin === location.origin && config.capture);
+    return configs.find(config => {
+      if (!config?.capture || config.origin !== location.origin) return false;
+      if (kind === "chat") return config.kind === "chat" || config.kind === "desk-chat";
+      return config.kind === kind;
+    });
   }
 
   function textOf(element, omitSelector) {
@@ -29,7 +33,7 @@ globalThis.sidecarSites = (() => {
   }
 
   function conversation(configs) {
-    const config = match(configs, "desk-chat");
+    const config = match(configs, "chat");
     if (!Array.isArray(config?.capture.views)) return null;
     const views = config.capture.views.filter(rule =>
       typeof rule?.pathPrefix === "string" && /^\/[^/]+\/$/.test(rule.pathPrefix) &&
@@ -98,7 +102,7 @@ globalThis.sidecarSites = (() => {
     }
 
     return {
-      label, domain:config.domain, read, replyInput,
+      label, read, replyInput,
       thread:() => view() ? location.pathname : "",
       adapter:() => view()?.adapter || views[0].adapter
     };

@@ -14,20 +14,20 @@ test("site adapter prompt files exist and include required guidance", () => {
     assert.match(content, /旗舰模型/);
     assert.match(content, /中等思考强度/);
     assert.match(content, /ego lite --headless/);
-    assert.match(content, /local\/domains\/xiaohongshu\/domain\.json/);
+    assert.match(content, /local\/sites\/xiaohongshu\.json/);
     assert.match(content, /extension\/site-adapters\.js/);
     assert.match(content, /\{\{SITE_HOST\}\}/);
     assert.match(content, /\{\{SITE_URL\}\}/);
   }
 });
 
-test("xiaohongshu domain manifest is valid and marked publicOrigin", () => {
-  const raw = fs.readFileSync(path.join(root, "local/domains/xiaohongshu/domain.json"), "utf8");
-  const manifest = JSON.parse(raw);
-  assert.equal(manifest.id, "xiaohongshu");
-  assert.ok(Array.isArray(manifest.sites) && manifest.sites.length > 0);
-  assert.equal(manifest.sites[0].publicOrigin, true);
-  assert.equal(manifest.sites[0].kind, "web");
+test("xiaohongshu site adapter manifest is valid and marked publicOrigin", () => {
+  const raw = fs.readFileSync(path.join(root, "local/sites/xiaohongshu.json"), "utf8");
+  const site = JSON.parse(raw);
+  assert.equal(site.id, "xiaohongshu");
+  assert.equal(site.publicOrigin, true);
+  assert.equal(site.kind, "web");
+  assert.ok(Array.isArray(site.capture?.blocks) && site.capture.blocks.length > 0);
 });
 
 test("pack-extension.sh bundles site-adapter-prompt.md", () => {

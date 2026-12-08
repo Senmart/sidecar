@@ -74,7 +74,7 @@
         <ol class="guide-steps">
           <li><strong>让 Agent 读架构</strong>：发送下方提示词给你的 Coding Agent（推荐<strong>旗舰模型 · 中等思考强度</strong>），自动对照 Sidecar 架构与标配小红书示例。</li>
           <li><strong>无头抓取 DOM（可选，省 Token）</strong>：使用 <code>ego lite --headless</code> 模式抓取目标网页结构。</li>
-          <li><strong>生成并启用</strong>：产出 <code>local/domains/&lt;站点&gt;/domain.json</code> 站点适配文件，在引导页勾选启用（个人站点自动隔离不入公开仓）。</li>
+          <li><strong>生成并启用</strong>：产出 <code>local/sites/&lt;站点&gt;.json</code> 站点适配文件，在引导页「本机站点适配」勾选启用（个人站点自动隔离不入公开仓）。</li>
         </ol>
         <div class="guide-actions">
           <button type="button" id="copyLiveSitePromptBtn" class="btn-pill btn-primary-xs">复制定制提示词</button>
@@ -149,7 +149,7 @@
             <p class="bp-mode-desc">自动区分博主与路人，点开笔记看图即预热、水评静默；上屏「我的分身」出稿并记住长期风格，下屏「陪逛席」按话题相关性自动唤起 1–3 位名人视角（常规内容静默），支持单卡标签切换与一键「借这角度」。</p>
           </div>
           <div class="bp-mode-card">
-            <div class="bp-mode-title">模式 2 · 私域会话跟进（客服 / IM / 邮件）</div>
+            <div class="bp-mode-title">模式 2 · 私域会话跟进（IM / 邮件 / 客服）</div>
             <p class="bp-mode-desc">完整保留 1 对 1 对话上下文、要点计数、实时话术检索与防串窗填入；日常寒暄自动静默保持清爽，遇到商务博弈自动唤起高相关参谋，也可随时点「+」点名补充。</p>
           </div>
         </div>
@@ -225,18 +225,27 @@
         </details>
       </section>
 
+      <section id="setupSitesCard" class="card settings-card hidden">
+        <div class="step-heading">
+          <span class="step-pill optional">第 2 步 · 站点适配</span>
+          <h2>本机站点适配（网页与会话抓取）</h2>
+        </div>
+        <p class="muted-copy">独立管理各网站的精准正文、评论与会话填入规则（位于 <code>local/sites/</code>），与业务资料解耦。</p>
+        <div id="setupSitesList" class="env-list"></div>
+      </section>
+
       <section id="setupDomainsCard" class="card settings-card hidden">
         <div class="step-heading">
-          <span class="step-pill optional">第 2 步 · 本机专属</span>
-          <h2>本机领域包（话术 + 规则 + 背景）</h2>
+          <span class="step-pill optional">第 3 步 · 业务资料</span>
+          <h2>本机业务资料包（话术 + 规则 + 运行数据）</h2>
         </div>
-        <p class="muted-copy">每个领域包整合对应业务的话术库、规则与背景资料；勾选后，同一个人设在侧栏里可按需挂接一个或多个领域。</p>
+        <p class="muted-copy">每个业务包整合对应话术库、规则与运行迭代数据（位于 <code>local/domains/</code>）；进入默认站点自动挂载，其他站点可按需勾选。</p>
         <div id="setupDomainsList" class="env-list"></div>
       </section>
 
       <section class="card settings-card">
         <div class="step-heading">
-          <span class="step-pill optional">第 2 步 · 可选</span>
+          <span class="step-pill optional">可选 · 通用配置</span>
           <h2>通用网页白名单与内置配置</h2>
         </div>
         <p class="muted-copy">已内置默认分身与 5 大特质分类名人陪逛视角（系统破局、商业逆向、高情商表达、个体杠杆、常识底线），各站点可在顶栏单独切换「开页自动 / 高价值自动 / 仅手动」。勾选常用站点或添加域名即可划词/读正文。</p>
@@ -252,7 +261,7 @@
             <ol class="guide-steps">
               <li><strong>让 Agent 读架构</strong>：推荐<strong>旗舰模型 · 中等思考强度</strong>，对照 Sidecar 架构与标配小红书示例生成。</li>
               <li><strong>无头抓取 DOM（可选，省 Token）</strong>：使用 <code>ego lite --headless</code> 抓取目标网页结构。</li>
-              <li><strong>生成并启用</strong>：产出 <code>local/domains/&lt;站点&gt;/domain.json</code> 并在上方「本机领域包」勾选启用（自动隔离不入公开仓）。</li>
+              <li><strong>生成并启用</strong>：产出 <code>local/sites/&lt;站点&gt;.json</code> 并在上方「本机站点适配」勾选启用（自动隔离不入公开仓）。</li>
             </ol>
             <div class="guide-actions">
               <button type="button" id="copySetupSitePromptBtn" class="btn-pill btn-primary-xs">复制定制提示词</button>
