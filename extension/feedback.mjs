@@ -1,5 +1,5 @@
 // The browser outbox survives a panel close or a temporary cockpit disconnection.
-const outbox = "sidecar-feedback:";
+export const outbox = "sidecar-feedback:";
 const intents = "sidecar-outgoing:";
 const storage = () => chrome.storage.local;
 const keys = async prefix => {
@@ -15,7 +15,8 @@ export function threadOf(item) {
 }
 
 export function snapshot(r) {
-  return {incomingZh:r.incomingZh,thoughtZh:r.thoughtZh,actionZh:r.actionZh,draftZh:r.draftZh,
+  return {...(Number.isSafeInteger(r.incomingPointCount) && r.incomingPointCount >= 0 ? {incomingPointCount:r.incomingPointCount} : {}),
+    incomingZh:r.incomingZh,thoughtZh:r.thoughtZh,actionZh:r.actionZh,draftZh:r.draftZh,
     finalZh:r.finalZh,targetText:r.targetText,languageZh:r.languageZh,
     replyParts:r.replyParts || [],sentParts:r.sentParts || 0,styleLesson:r.styleLesson || ""};
 }

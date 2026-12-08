@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.2-alpha.2] - 2026-12-08
+
+- 增加来信要点计数和生成耗时统计，默认本机档位调整为 Sol low ultrafast。
+- 来源为当天留存的扩展快照。
+
 ## [0.4.2-alpha.1] - 2026-12-07
 
 - 调整公开交流与视角伴读的场景次序及伴读记录处理。

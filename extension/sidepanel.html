@@ -115,13 +115,13 @@
 
           <div id="bridgeCmdBox" class="cmd-box hidden">
             <div class="cmd-box-head">
-              <span class="env-desc">在终端输入 <code>pwd</code> 查看当前位置。用 <code>cd</code> 切换到含有 <code>bridge/</code> 的 Sidecar 源码目录。</span>
+              <span class="env-desc">在终端输入 <code>pwd</code> 查看当前位置。用 <code>cd</code> 切换到含有 <code>engine/</code> 的 Sidecar 源码目录。</span>
             </div>
             <div class="revision-form">
-              <input type="text" id="bridgeCmdInput" class="revision-input mono" value="cd &quot;/path/to/sidecar&quot; && python3 bridge/server.py" aria-label="启动本机伴侣的完整终端命令" />
+              <input type="text" id="bridgeCmdInput" class="revision-input mono" value="cd &quot;/path/to/sidecar&quot; && python3 engine/bridge/server.py" aria-label="启动本机伴侣的完整终端命令" />
               <button type="button" id="copyBridgeCmdBtn" class="btn-pill revision-submit">复制命令</button>
             </div>
-            <div class="cmd-hint">把示例路径换成实际路径。macOS 可在终端输入 <code>cd </code>，将源码文件夹拖到终端后按回车，再执行 <code>python3 bridge/server.py</code>。在侧栏点「重新检测」。</div>
+            <div class="cmd-hint">把示例路径换成实际路径。macOS 可在终端输入 <code>cd </code>，将源码文件夹拖到终端后按回车，再执行 <code>python3 engine/bridge/server.py</code>。在侧栏点「重新检测」。</div>
           </div>
 
           <div class="env-row">
@@ -129,6 +129,7 @@
             <div class="env-meta">
               <div class="env-title">当前推理通道与耗时</div>
               <div id="envModelDesc" class="env-desc">检测中…</div>
+              <div id="replyTimeStats" class="env-desc" role="status"></div>
             </div>
           </div>
         </div>
@@ -244,7 +245,7 @@
           <button type="button" id="openSetupBtn" class="btn-chip">环境检查与引导</button>
         </div>
         <div class="form-group"><label for="localModel">本机模型 · 默认 gpt-6.2-sol</label><input id="localModel" value="gpt-6.2-sol"></div>
-        <div class="form-group"><label for="reasoning">思考强度 · 默认 high</label><select id="reasoning"><option>low</option><option>medium</option><option selected>high</option></select></div>
+        <div class="form-group"><label for="reasoning">思考强度 · 默认 low</label><select id="reasoning"><option selected>low</option><option>medium</option><option>high</option></select></div>
         <div class="form-group"><label for="tier">速度 · 默认 ultrafast（超快）</label><select id="tier"><option value="ultrafast">ultrafast · 超快</option><option value="priority">priority · 优先</option></select></div>
       </section>
       <section class="card settings-card">
@@ -292,6 +293,10 @@
           <div id="configMsg" class="config-msg" role="status"></div>
         </div>
       </section>
+      <div class="settings-version" aria-label="扩展版本">
+        <span>Sidecar</span>
+        <span id="extVersion" class="mono tabular"></span>
+      </div>
     </section>
   </main>
 

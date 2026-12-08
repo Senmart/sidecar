@@ -12,6 +12,7 @@ function buildPersonaPrompt(conversation) {
     "先遵循 persona 的核心底色、attention（注意力锚点）、threshold（出手门槛）、contextShift（语境切换）、samples 与 antiPatterns；",
     "存在单个或多个领域资料（domainReference）或导入资料时，结合对应领域的口径、规则与链接。",
     "输出 JSON 对象。incomingZh 是原文的忠实中文翻译；",
+    "incomingPointCount 是非负整数。私聊或邮件只统计对方最近一轮连续来信中的独立问题、要求和需要回应的实质要点；公域或伴读只数当前选中正文。之前的轮次、我方消息、邮件引文及改稿指令只作背景。重复意思算一项，纯寒暄或致谢算 0。",
     isLens
       ? "当前是「视角伴读」模式（目的是帮用户更新认知、补齐思维方式）：thoughtZh 深入写出该人设第一人称的核心判断、底层思维模型与用户可能忽略的盲区或二阶影响；insightZh 用一句高密度中文提炼值得收藏的认知卡片；actionZh 给一个可验证的观察或思考切入点；draftZh 可简要写延伸视角；除非确实值得公开回应，否则 finalZh 与 targetText 留空。"
       : "thoughtZh 是人设第一人称的简短中文态度，actionZh 是中文建议行动，draftZh 是中文拟答重点，insightZh 留空。",
@@ -77,13 +78,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const { settings, conversation } = msg.payload;
         if (!settings.remoteToken) {
-          sendResponse({ ok: false, needsConfig: true, error: "未检测到本机 Codex 伴侣，请在设置中填写访问密钥或启动 python3 bridge/server.py。" });
+          sendResponse({ ok: false, needsConfig: true, error: "未检测到本机 Codex 伴侣，请在设置中填写访问密钥或启动 python3 engine/bridge/server.py。" });
           return;
         }
         const prompt = buildPersonaPrompt(conversation);
         const data = settings.fallbackProvider === "gemini"
           ? await callGemini(prompt, settings)
           : await callOpenAI(prompt, settings);
+        if (conversation.task !== "translate" && !(Number.isSafeInteger(data?.incomingPointCount) && data.incomingPointCount >= 0)) {
+          throw new Error("远端未返回有效的来信要点数，请重新分析。");
+        }
         sendResponse({ ok: true, data });
       } catch (err) {
         sendResponse({ ok: false, error: err?.message || String(err) });

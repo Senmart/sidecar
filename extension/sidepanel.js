@@ -6,10 +6,12 @@ import {pruneResults, readResult, resultKey, writeResult} from "./result-cache.m
 
 import {eventFor, flushEvents, observeOutgoing, queueEvent, threadOf} from "./feedback.mjs";
 
+import {dailyReplyStats, recordGeneration} from "./generation-stats.mjs";
+
 const $ = id => document.getElementById(id);
 const defaults = {
   fallbackProvider:"openai", baseUrl:"https://api.openai.com/v1", remoteModel:"",
-  localModel:"gpt-6.2-sol", reasoning:"high", tier:"ultrafast", autoAnalyze:false, dwellMs:3000,
+  localModel:"gpt-6.2-sol", reasoning:"low", tier:"ultrafast", autoAnalyze:false, dwellMs:3000,
   whitelist:["xiaohongshu.com","bilibili.com","x.com","twitter.com"]
 };
 const QUICK_REVISIONS = [
@@ -83,12 +85,36 @@ function updateBgJobs() {
   pill.textContent = background ? `后台 ${background}` : "";
   pill.classList.toggle("hidden", !background);
 }
+async function saveGeneration(event) {
+  try {
+    await navigator.locks.request("sidecar-daily-reply-stats", () => recordGeneration(chrome.storage.local,event));
+    flushEvents(bridge).catch(()=>{});
+    showReplyStats();
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function showReplyStats() {
+  if (!$("tab-setup").classList.contains("active")) return;
+  try {
+    const stats = await navigator.locks.request("sidecar-daily-reply-stats", () =>
+      dailyReplyStats(chrome.storage.local, asOf => bridge("generation-times",{asOf},2000)));
+    $("replyTimeStats").textContent = stats.count
+      ? `近 24 小时平均回复耗时 ${(stats.meanMs / 1000).toFixed(1)} 秒 · ${stats.count} 次`
+      : "近 24 小时暂无回复耗时记录";
+    $("replyTimeStats").title = "统计截至 " + new Date(stats.asOf).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"});
+  } catch {
+    $("replyTimeStats").textContent = "回复耗时统计暂不可用";
+  }
+}
 function navigate(view) {
   const open = view === "config";
   settingsOpen = view !== "live";
   $("tab-setup").classList.toggle("active",view === "setup");
   $("tab-live").classList.toggle("active", view === "live");
   $("tab-config").classList.toggle("active", open);
+  if (view === "setup") showReplyStats();
   const btn = $("settingsToggleBtn");
   btn.setAttribute("aria-pressed", String(open));
   btn.setAttribute("aria-label", open ? "返回当前对话" : "打开设置");
@@ -126,11 +152,11 @@ function reset() {
   if (ready) syncCards();
 }
 const bridgeUrl = "http://127.0.0.1:8791/";
-async function bridge(endpoint, payload) {
+async function bridge(endpoint, payload, timeoutMs = 120000) {
   const response = await fetch(bridgeUrl + endpoint, {
     method:"POST", redirect:"error", credentials:"omit",
     headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload),
-    signal:AbortSignal.timeout(120000)
+    signal:AbortSignal.timeout(timeoutMs)
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "本机伴侣请求失败。");
@@ -194,7 +220,8 @@ async function generate(payload, config) {
     ? payload.domains
     : (payload.domain && payload.domain !== "general" ? [payload.domain] : []);
   if (domainIds.length) {
-    const query = payload.messages?.findLast(m=>m.role === "customer")?.text || "";
+    const original = payload.messages?.findLast(m=>m.role === "customer")?.text || "";
+    const query = [...new Set([original, payload.incomingZh].filter(Boolean))].join("\n");
     payload.domainReference = await bridge("reference", {
       domains: domainIds,
       filesByDomain: payload.domainFilesByDomain || {[domainIds[0]]: payload.domainFiles || []},
@@ -311,7 +338,9 @@ function syncCards(manualAnalyze = false) {
     const right = node("div","","persona-head-right");
     card.status = node("span",key ? "待分析" : "等待消息","role-status");
     card.status.setAttribute("role","status");
-    right.append(card.status);
+    card.pointCount = node("span","","incoming-point-count hidden");
+    card.pointCount.title = "对方最近一轮提出的独立问题或要点";
+    right.append(card.pointCount,card.status);
     if (slot !== slots[0]) {
       const remove = action("×",()=>{
         settings.slots = settings.slots.filter(s=>s.id !== slot.id);
@@ -605,11 +634,16 @@ async function analyze({key, card:item, previous, revision, change, providerSett
     payload.importedKnowledge = setup.knowledge();
     payload.channel = item.scene.channel;
     payload.instruction = item.scene.instruction;
+    const generationStart = performance.now();
     let result = await generate(payload, providerSettings);
+    result.durationMs = Math.round(performance.now() - generationStart);
     for (const key of ["incomingZh","thoughtZh","actionZh","draftZh","finalZh","targetText","languageZh"]) {
       if (typeof result[key] !== "string") throw new Error("推理通道未返回完整的中文和目标语结果。");
     }
     if (Boolean(result.finalZh.trim()) !== Boolean(result.targetText.trim())) throw new Error("双语内容不完整，请重试。");
+    if (revision && Number.isSafeInteger(item.result?.incomingPointCount)) {
+      result.incomingPointCount = item.result.incomingPointCount;
+    }
     const parts = replyParts(result);
     result = {...result,replyParts:parts,sentParts:0,finalZh:parts.map(p=>p.zh).join("\n\n"),targetText:parts.map(p=>p.target).join("\n\n")};
     if (!result.incomingZh || Boolean(result.finalZh.trim()) !== Boolean(result.targetText.trim())) throw new Error("双语内容不完整，请重试。");
@@ -627,6 +661,11 @@ async function analyze({key, card:item, previous, revision, change, providerSett
     result.history = change ? {traceId:change.traceId,versionId,parentVersionId:change.versionId,
       requestId:change.id,instruction:revision} : {traceId:versionId,versionId};
     result.history.generatedAt = new Date().toISOString();
+    const generation = {id:versionId,kind:"generation_completed",at:result.history.generatedAt,
+      scene:item.scene.id,mode:item.scene.mode || "reply",persona:item.persona.id,domain:primaryDomain,
+      contextId:item.cacheKey,versionId,revised:Boolean(revision),durationMs:result.durationMs};
+    if (Number.isSafeInteger(result.incomingPointCount)) generation.incomingPointCount = result.incomingPointCount;
+    const timingStored = await saveGeneration(generation);
     let historyPending = false;
     if (change) {
       await queueEvent(eventFor(item,"revision_completed",result));
@@ -639,6 +678,7 @@ async function analyze({key, card:item, previous, revision, change, providerSett
       if (isCurrent(item)) showReading(item.reading);
     }
     item.status.textContent = historyPending ? "话术已更新，修订记录待同步。" : revision ? "话术已更新" : "";
+    if (!timingStored) item.status.textContent = "草稿已生成，耗时记录保存失败";
     render(item,result);
     try { await writeResult(chrome.storage.local,item.cacheKey,result); }
     catch { if (isCurrent(item)) item.status.textContent = "本次结果已显示，24 小时缓存写入失败。"; }
@@ -728,6 +768,9 @@ async function saveInsight(item, r, btn) {
 }
 function render(item,r) {
   const card = item.body;
+  const counted = Number.isSafeInteger(r.incomingPointCount) && r.incomingPointCount >= 0;
+  item.pointCount.classList.toggle("hidden", !counted);
+  item.pointCount.textContent = counted ? `要点 ${r.incomingPointCount}` : "";
   card.replaceChildren();
   const parts = replyParts(r);
   const sent = r.sentParts || 0;
@@ -930,8 +973,14 @@ $("translateBtn").onclick = async () => {
   if (!latest || item.translating) return;
   item.translating = true; showReading(item);
   try {
+    const started = performance.now();
     const res = await generate({task:"translate",text:latest.text},settings);
+    const durationMs = Math.round(performance.now() - started);
+    if (typeof res?.incomingZh !== "string" || !res.incomingZh.trim()) throw new Error("未返回译文。");
     if (reading === item) item.translation = res.incomingZh;
+    const stored = await saveGeneration({id:crypto.randomUUID(),kind:"generation_completed",mode:"translate",
+      scene:item.sceneId,at:new Date().toISOString(),durationMs});
+    if (!stored && reading === item) banner("译文已生成，耗时记录保存失败",true);
   } catch(err) {
     if (reading === item) banner(err.message,true);
   } finally { item.translating = false; if (reading === item) showReading(item); }
@@ -1028,13 +1077,23 @@ chrome.tabs.onActivated.addListener(refresh);
 chrome.tabs.onUpdated.addListener((id,info) => { if (id === tabId && (info.url || info.status === "complete")) refresh(); });
 
 async function init() {
+  const manifest = chrome.runtime.getManifest?.();
+  const versionLabel = manifest?.version_name || manifest?.version;
+  if ($("extVersion") && versionLabel) $("extVersion").textContent = "v" + versionLabel;
   remoteToken = localStorage.getItem("sidecar-remote-key") || "";
   flushEvents(bridge).catch(()=>{});
   window.addEventListener("online",()=>flushEvents(bridge).catch(()=>{}));
-  setInterval(()=>flushEvents(bridge).catch(()=>{}),60000);
+  setInterval(()=>{ flushEvents(bridge).catch(()=>{}); showReplyStats(); },60000);
   await pruneResults(chrome.storage.local).catch(()=>{});
   const stored = await chrome.storage.local.get(["settings","personas","calibrationLog","dwellMs","setupState"]);
   settings = {...defaults,...stored.settings};
+  if (!settings.solLowDefaultApplied) {
+    if (settings.localModel === defaults.localModel && settings.tier === defaults.tier && settings.reasoning === "high") {
+      settings.reasoning = defaults.reasoning;
+    }
+    settings.solLowDefaultApplied = true;
+    await chrome.storage.local.set({settings});
+  }
   dwellMs = stored.dwellMs ?? settings.dwellMs;
 
   const load = file => fetch(chrome.runtime.getURL("config/" + file + ".json")).then(r=>r.json());

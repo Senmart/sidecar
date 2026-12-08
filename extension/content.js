@@ -9,7 +9,9 @@
   let siteAdapters = [];
   let desk = null;
   let deskTimer;
+  let retired = false;
   function configureSite() {
+    if (!contextActive()) return;
     desk = globalThis.sidecarDesk?.match(siteAdapters);
     isWhitelisted = Boolean(desk) || matchesWhitelist(location.hostname, settings.whitelist);
     lastReading = null;
@@ -17,6 +19,7 @@
     startObserving();
   }
   let observer = null;
+  let observedElements = new WeakSet();
   let mutationObserver = null;
   let dwellTimers = new Map();
   let seenHashes = new Set();
@@ -117,7 +120,27 @@
     };
   }
 
+  function retire() {
+    if (retired) return;
+    retired = true;
+    isWhitelisted = false;
+    stopObserving();
+    document.removeEventListener("mouseup", onMouseUp);
+  }
+
+  function contextActive() {
+    if (!globalThis.chrome?.runtime?.id) retire();
+    return !retired;
+  }
+
+  function handleInvalidation(error) {
+    if (error?.message !== "Extension context invalidated." && contextActive()) return false;
+    retire();
+    return true;
+  }
+
   function sendContext(payload, triggerSource) {
+    if (!contextActive()) return;
     if (!payload || (!payload.text && !payload.threadKey)) return;
     if (triggerSource === "auto" && seenHashes.has(payload.hash)) return;
     lastReading = payload;
@@ -126,16 +149,18 @@
       const first = seenHashes.values().next().value;
       seenHashes.delete(first);
     }
-    chrome.runtime
-      .sendMessage({
+    try {
+      chrome.runtime.sendMessage({
         type: "CONTEXT_DETECTED",
         payload: { ...payload, triggerSource }
-      })
-      .catch(() => {});
+      }).catch(handleInvalidation);
+    } catch (error) {
+      if (!handleInvalidation(error)) throw error;
+    }
   }
 
   function observeElements() {
-    if (!isWhitelisted) return;
+    if (!isWhitelisted || !contextActive()) return;
     const site = detectSite();
     const selector = getTargetSelectors(site);
     if (!observer) {
@@ -173,8 +198,8 @@
     }
 
     document.querySelectorAll(selector).forEach((el) => {
-      if (!el.dataset.sidecarObserved) {
-        el.dataset.sidecarObserved = "1";
+      if (!observedElements.has(el)) {
+        observedElements.add(el);
         observer.observe(el);
       }
     });
@@ -193,7 +218,7 @@
     dwellTimers.clear();
     clearTimeout(deskTimer);
     deskTimer = null;
-    document.querySelectorAll("[data-sidecar-observed]").forEach(el => delete el.dataset.sidecarObserved);
+    observedElements = new WeakSet();
   }
 
   function startObserving() {
@@ -204,6 +229,7 @@
         if (deskTimer) return;
         deskTimer = setTimeout(() => {
           deskTimer = null;
+          if (!contextActive()) return;
           const next = desk?.read();
           if (next && (next.hash !== lastReading?.hash || next.translations !== lastReading?.translations)) sendContext(next, "page");
         }, 180);
@@ -218,8 +244,8 @@
     mutationObserver.observe(document.body, {childList:true, subtree:true});
   }
 
-  document.addEventListener("mouseup", () => {
-    if (!isWhitelisted || desk) return;
+  function onMouseUp() {
+    if (!isWhitelisted || !contextActive() || desk) return;
     const sel = window.getSelection();
     const selectedText = cleanText(sel ? sel.toString() : "", 650);
     if (selectedText.length < 6) return;
@@ -246,7 +272,8 @@
       },
       "selection"
     );
-  });
+  }
+  document.addEventListener("mouseup", onMouseUp);
 
   function scanCurrentView() {
     if (desk) return desk.read();
@@ -400,5 +427,7 @@
     }
   });
 
-  init();
+  init().catch(error => {
+    if (!handleInvalidation(error)) throw error;
+  });
 })();

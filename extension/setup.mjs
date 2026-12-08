@@ -178,10 +178,10 @@ export function setupGuide({
     const providerLabel = settings.fallbackProvider === "gemini" ? "Gemini" : "OpenAI 兼容";
     const remoteDesc = settings.remoteModel ? `${providerLabel} · ${settings.remoteModel}` : providerLabel;
     setText("envModelDesc", cli
-      ? `当前走本机 Codex，实测生成回复约 7～14 秒。`
+      ? `当前使用本机 Codex。`
       : hasKey
         ? `已配置远端 API（${remoteDesc}），首次拟稿时可验证。`
-        : "尚无可用通道：请启动本机伴侣或在下方填入 API Key（本机 Codex 实测生成约 7～14 秒）。");
+        : "尚无可用通道：请启动本机伴侣或在下方填入 API Key。");
     byId("envModelDot").className = "env-dot " + (ready ? "ok" : "warn");
 
     const apiDetails = byId("setupApiDetails");
@@ -218,7 +218,7 @@ export function setupGuide({
     setText("setupApiMsg", "已保存，可用一条测试消息验证。");
   });
   handle("copyBridgeCmdBtn", async () => {
-    const cmd = byId("bridgeCmdInput").value.trim() || 'cd "/path/to/sidecar" && python3 bridge/server.py';
+    const cmd = byId("bridgeCmdInput").value.trim() || 'cd "/path/to/sidecar" && python3 engine/bridge/server.py';
     await navigator.clipboard.writeText(cmd);
     setText("setupMsg", "已复制命令，请将路径替换为你的 Sidecar 文件夹后在终端运行。");
   });
