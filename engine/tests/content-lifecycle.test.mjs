@@ -24,6 +24,7 @@ async function openDesk() {
       conversation: () => ({ read: () => ({ threadKey: "fixture", hash: String(++revision) }) }),
       web: () => null
     },
+    location: {pathname:"/chat/test"},
     document: { body: {}, addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [] },
     MutationObserver: class {
       constructor(callback) { this.notify = callback; }

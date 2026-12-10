@@ -396,6 +396,34 @@ button:disabled { opacity: 0.48; cursor: default; box-shadow: none; }
   }
 }
 
+.context-bg-wrap {
+  margin-top: 7px;
+}
+
+.context-bg-input {
+  width: 100%;
+  min-height: 44px;
+  max-height: 120px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  background: var(--control-solid);
+  color: var(--ink);
+  padding: 6px 9px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  display: block;
+}
+.context-bg-input::placeholder {
+  color: var(--supporting);
+}
+.context-bg-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
 /* Contextual Site Actions & Status Strip */
 .site-actions {
   display: flex;
@@ -607,6 +635,87 @@ button:disabled { opacity: 0.48; cursor: default; box-shadow: none; }
   line-height: 1.5;
   color: var(--ink);
   white-space: pre-wrap;
+}
+
+/* Inquiry Hero (when AI asks user for missing context or suggests colleague handoff) */
+.inquiry-zone {
+  background: rgba(245, 158, 11, 0.09);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 12px;
+  padding: 9px 11px;
+  display: grid;
+  gap: 7px;
+}
+@media (prefers-color-scheme: dark) {
+  .inquiry-zone {
+    background: rgba(245, 158, 11, 0.13);
+    border-color: rgba(251, 191, 36, 0.30);
+  }
+}
+.inquiry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.inquiry-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+@media (prefers-color-scheme: dark) {
+  .inquiry-label {
+    background: rgba(251, 191, 36, 0.20);
+    color: #fbbf24;
+  }
+}
+.inquiry-reason {
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.inquiry-handoff {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--draft-bg);
+  border: 1px solid var(--line);
+}
+.inquiry-handoff-text {
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--ink);
+  flex: 1;
+  min-width: 0;
+}
+.inquiry-questions {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+  font-size: 12.5px;
+  line-height: 1.46;
+  color: var(--ink);
+}
+.inquiry-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.inquiry-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 /* AI-Native Inline Revision Dock */
@@ -1271,6 +1380,18 @@ input:not([type="checkbox"]), textarea, select {
   align-items: center;
   gap: 5px;
   margin-top: 7px;
+}
+.rule-slot-select {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 5px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--secondary);
+  background: var(--control-solid);
+  border: 1px solid var(--line);
+  cursor: pointer;
 }
 
 .settings-version {

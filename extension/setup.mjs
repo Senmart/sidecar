@@ -207,7 +207,7 @@ export function setupGuide({
     const domainCount = connected ? selectedDomains().length : Object.values(state.domains || {}).filter(Boolean).length;
     const importedCount = state.docs.length + Number(Boolean(state.library));
     setText("envPrivacyDesc",
-      `当前边界：本机伴侣 ${connected ? "已连" : "未连"} · 站点适配 ${siteCount} 个 · 业务资料包 ${domainCount} 个 · 浏览器导入资料 ${importedCount} 份。拟稿内容会经本机 Codex 或所配置的远端 API 处理。`);
+      `当前状态：本机服务 ${connected ? "已连接" : "未连接"} · 站点适配 ${siteCount} 个 · 业务资料包 ${domainCount} 个 · 导入资料 ${importedCount} 份。草稿会经本机 Codex 或配置的备用 API 生成。`);
     const preview = byId("setupSitePromptPreview");
     if (preview && getSitePrompt) preview.textContent = getSitePrompt(byId("setupSiteInput")?.value.trim());
   }
@@ -219,14 +219,14 @@ export function setupGuide({
     const ready = cli || hasKey;
 
     const badge = byId("blueprintModeBadge");
-    badge.textContent = cli ? "本机通道就绪" : hasKey ? "已配置远端 API" : "待打通通道";
+    badge.textContent = cli ? "本机服务就绪" : hasKey ? "已配好备用 API" : "待配置";
     badge.className = "blueprint-badge " + (ready ? "ok" : "warn");
     byId("bpStepModel").className = "bp-step " + (ready ? "ok" : "warn");
 
     setText("envBridgeDesc", cli
       ? `已连接（${settings.localModel} · ${settings.reasoning} · ${settings.tier}）`
       : connected
-        ? "伴侣已连接，但未检测到 Codex CLI；请改用下方远端 API"
+        ? "本机服务已连接，但未检测到 Codex CLI，请改用下方备用 API"
         : "未连接 127.0.0.1:8791，请在源码目录运行启动命令或改用下方 API");
     byId("envBridgeDot").className = "env-dot " + (cli ? "ok" : "warn");
     byId("bridgeCmdBox").classList.toggle("hidden", connected);
@@ -237,26 +237,29 @@ export function setupGuide({
       ? `当前使用本机 Codex。`
       : hasKey
         ? `已配置远端 API（${remoteDesc}），首次拟稿时可验证。`
-        : "尚无可用通道：请启动本机伴侣或在下方填入 API Key。");
+        : "还没配置 AI 服务：请启动本机服务或在下方填 API Key。");
     byId("envModelDot").className = "env-dot " + (ready ? "ok" : "warn");
 
     const apiDetails = byId("setupApiDetails");
     if (!ready) apiDetails.open = true;
     setText("setupApiSummary", cli
-      ? "方式 B · 远端 API 兜底（可选，本机离线时自动启用）"
+      ? "方式 B · 备用 API（可选，本机离线时自动切换）"
       : hasKey
-        ? `方式 B · 已配置远端 API（${remoteDesc}）`
-        : "方式 B · 或使用远端 API（无需启动本机伴侣）");
+        ? `方式 B · 已配好备用 API（${remoteDesc}）`
+        : "方式 B · 或使用备用 API（无需启动本机服务）");
 
     const finishBtn = byId("finishSetupBtn");
-    finishBtn.disabled = !ready;
-    finishBtn.title = ready ? "进入工作台开始使用" : "请先在第 1 步启动本机伴侣或保存 API Key";
+    if (finishBtn) {
+      finishBtn.disabled = !ready;
+      finishBtn.title = ready ? "开始使用" : "请先在第 1 步启动本机服务或保存 API Key";
+    }
 
     syncApiFields();
     render();
   }
   function handle(id, fn) {
-    byId(id).onclick = () => Promise.resolve().then(fn).catch(report);
+    const el = byId(id);
+    if (el) el.onclick = () => Promise.resolve().then(fn).catch(report);
   }
   handle("recheckEnvBtn", check);
   handle("openSetupBtn", async () => { navigate("setup"); await check(); });

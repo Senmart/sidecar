@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_DIR = REPO_ROOT / "local" / "data"
@@ -197,6 +199,235 @@ def record_model_call(event: dict, base_dir: Path | str | None = None) -> bool:
         return cur.rowcount > 0
 
 
+def _summarize_model_call(payload: dict) -> dict:
+    req = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+    resp = payload.get("response") if isinstance(payload.get("response"), dict) else {}
+    messages = req.get("messages") if isinstance(req.get("messages"), list) else []
+    latest_customer = next(
+        (m for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "customer" and isinstance(m.get("text"), str)),
+        None,
+    )
+    incoming_text = ""
+    if latest_customer:
+        incoming_text = str(latest_customer.get("text") or "").strip()
+    elif isinstance(req.get("text"), str):
+        incoming_text = req["text"].strip()
+
+    persona_obj = req.get("persona") if isinstance(req.get("persona"), dict) else {}
+    usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+    inquiry = resp.get("inquiry") if isinstance(resp.get("inquiry"), dict) else {}
+    perspectives = resp.get("perspectiveReactions") if isinstance(resp.get("perspectiveReactions"), list) else []
+
+    return {
+        "id": str(payload.get("id") or ""),
+        "at": str(payload.get("at") or ""),
+        "finishedAt": str(payload.get("finishedAt") or ""),
+        "status": str(payload.get("status") or ""),
+        "mode": str(payload.get("mode") or req.get("task") or req.get("mode") or "reply"),
+        "domain": str(payload.get("domain") or req.get("domain") or "general"),
+        "scene": str(payload.get("scene") or req.get("scene") or ""),
+        "persona": str(payload.get("persona") or persona_obj.get("id") or ""),
+        "personaName": str(persona_obj.get("name") or ""),
+        "channel": str(payload.get("channel") or ""),
+        "model": str(payload.get("model") or ""),
+        "reasoning": str(payload.get("reasoning") or ""),
+        "tier": str(payload.get("tier") or ""),
+        "durationMs": payload.get("durationMs") if isinstance(payload.get("durationMs"), (int, float)) else None,
+        "imageCount": int(payload.get("imageCount") or 0),
+        "httpStatus": payload.get("httpStatus"),
+        "error": str(payload.get("error") or ""),
+        "errorType": str(payload.get("errorType") or ""),
+        "usage": {
+            "inputTokens": int(usage.get("input_tokens") or usage.get("inputTokens") or 0),
+            "cachedInputTokens": int(usage.get("cached_input_tokens") or usage.get("cachedInputTokens") or 0),
+            "outputTokens": int(usage.get("output_tokens") or usage.get("outputTokens") or 0),
+        } if usage else None,
+        "contactName": str(req.get("contactName") or ""),
+        "thread": str(req.get("thread") or ""),
+        "background": str(req.get("background") or "")[:600],
+        "revision": str(req.get("revision") or "")[:400],
+        "incomingText": incoming_text[:1200],
+        "incomingZh": str(resp.get("incomingZh") or "")[:1200],
+        "relationZh": str(resp.get("relationZh") or ""),
+        "emotionZh": str(resp.get("emotionZh") or ""),
+        "actionsZh": [str(a) for a in (resp.get("actionsZh") or []) if isinstance(a, str) and a.strip()][:4],
+        "attentionKeywords": [str(k) for k in (resp.get("attentionKeywords") or []) if isinstance(k, str) and k.strip()][:8],
+        "responseMode": str(resp.get("responseMode") or ""),
+        "thoughtZh": str(resp.get("thoughtZh") or "")[:1000],
+        "actionZh": str(resp.get("actionZh") or "")[:600],
+        "draftZh": str(resp.get("draftZh") or "")[:800],
+        "finalZh": str(resp.get("finalZh") or "")[:1600],
+        "targetText": str(resp.get("targetText") or "")[:1600],
+        "languageZh": str(resp.get("languageZh") or ""),
+        "styleLesson": str(resp.get("styleLesson") or ""),
+        "lessonRoute": str(resp.get("lessonRoute") or ""),
+        "inquiry": {
+            "reasonZh": str(inquiry.get("reasonZh") or ""),
+            "questions": [str(q) for q in (inquiry.get("questions") or []) if isinstance(q, str) and q.strip()][:3],
+            "handoffZh": str(inquiry.get("handoffZh") or ""),
+        } if (inquiry.get("reasonZh") or inquiry.get("questions") or inquiry.get("handoffZh")) else None,
+        "perspectiveReactions": [
+            {
+                "id": str(pr.get("id") or ""),
+                "name": str(pr.get("name") or ""),
+                "emotionZh": str(pr.get("emotionZh") or ""),
+                "attentionKeywords": [str(k) for k in (pr.get("attentionKeywords") or []) if isinstance(k, str) and k.strip()][:6],
+                "roastZh": str(pr.get("roastZh") or "")[:600],
+                "wouldReplyZh": str(pr.get("wouldReplyZh") or "")[:600],
+                "insightZh": str(pr.get("insightZh") or "")[:400],
+            }
+            for pr in perspectives[:6] if isinstance(pr, dict)
+        ],
+    }
+
+
+def list_model_calls(
+    *,
+    limit: int = 40,
+    offset: int = 0,
+    status: str = "",
+    mode: str = "",
+    domain: str = "",
+    query: str = "",
+    base_dir: Path | str | None = None,
+) -> dict:
+    path = db_path(base_dir)
+    empty = {
+        "items": [],
+        "total": 0,
+        "stats": {
+            "total": 0, "succeeded": 0, "failed": 0, "timeout": 0,
+            "avgDurationMs": 0, "totalInputTokens": 0, "totalCachedTokens": 0, "totalOutputTokens": 0,
+        },
+        "facets": {"domains": [], "modes": []},
+    }
+    if not path.is_file():
+        return empty
+
+    safe_limit = max(1, min(200, int(limit) if isinstance(limit, int) else 40))
+    safe_offset = max(0, int(offset) if isinstance(offset, int) else 0)
+    f_status = str(status or "").strip()
+    f_mode = str(mode or "").strip()
+    f_domain = str(domain or "").strip()
+    f_query = str(query or "").strip().casefold()
+
+    with closing(_connect(path)) as conn:
+        rows = conn.execute(
+            "SELECT payload_json FROM action_journal WHERE kind = 'model_call' ORDER BY at DESC"
+        ).fetchall()
+
+    domains_set: set[str] = set()
+    modes_set: set[str] = set()
+    matched: list[dict] = []
+    succeeded = failed = timeout_cnt = 0
+    dur_sum = dur_cnt = 0
+    in_tok = cached_tok = out_tok = 0
+
+    for row in rows:
+        try:
+            payload = json.loads(row["payload_json"])
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        item = _summarize_model_call(payload)
+        if item["domain"]:
+            domains_set.add(item["domain"])
+        if item["mode"]:
+            modes_set.add(item["mode"])
+        if f_status and item["status"] != f_status:
+            continue
+        if f_mode and item["mode"] != f_mode:
+            continue
+        if f_domain and item["domain"] != f_domain:
+            continue
+        if f_query:
+            haystack = " ".join([
+                item["incomingText"], item["incomingZh"], item["relationZh"], item["emotionZh"],
+                " ".join(item["attentionKeywords"]), item["finalZh"], item["targetText"],
+                item["thoughtZh"], item["revision"], item["background"], item["error"],
+                item["domain"], item["scene"], item["model"], item["contactName"],
+            ]).casefold()
+            if f_query not in haystack:
+                continue
+
+        matched.append(item)
+        if item["status"] == "succeeded":
+            succeeded += 1
+        elif item["status"] == "timeout":
+            timeout_cnt += 1
+        elif item["status"] == "failed":
+            failed += 1
+        if isinstance(item["durationMs"], (int, float)) and item["durationMs"] >= 0:
+            dur_sum += item["durationMs"]
+            dur_cnt += 1
+        if item["usage"]:
+            in_tok += item["usage"]["inputTokens"]
+            cached_tok += item["usage"]["cachedInputTokens"]
+            out_tok += item["usage"]["outputTokens"]
+
+    return {
+        "items": matched[safe_offset:safe_offset + safe_limit],
+        "total": len(matched),
+        "stats": {
+            "total": len(matched),
+            "succeeded": succeeded,
+            "failed": failed,
+            "timeout": timeout_cnt,
+            "avgDurationMs": round(dur_sum / dur_cnt) if dur_cnt else 0,
+            "totalInputTokens": in_tok,
+            "totalCachedTokens": cached_tok,
+            "totalOutputTokens": out_tok,
+        },
+        "facets": {
+            "domains": sorted(domains_set),
+            "modes": sorted(modes_set),
+        },
+    }
+
+
+def record_style_sample(sample: dict, base_dir: Path | str | None = None) -> bool:
+    if not isinstance(sample, dict):
+        return False
+    reply = str(sample.get("reply") or "").strip()
+    if len(reply) < 4:
+        return False
+    persona_id = str(sample.get("personaId") or sample.get("persona") or "rational").strip() or "rational"
+    channel = str(sample.get("channel") or "comment").strip() or "comment"
+    domain = str(sample.get("domain") or "general").strip() or "general"
+    context = str(sample.get("context") or "").strip()[:600]
+    source = str(sample.get("source") or "sent").strip() or "sent"
+    created_at = str(sample.get("createdAt") or datetime.now(timezone.utc).isoformat())
+    tags = sample.get("tags") if isinstance(sample.get("tags"), list) else []
+    path = init_db(base_dir)
+    with closing(_connect(path)) as conn, conn:
+        exists = conn.execute(
+            "SELECT 1 FROM style_samples WHERE persona_id = ? AND reply = ? LIMIT 1",
+            (persona_id, reply[:1200]),
+        ).fetchone()
+        if exists:
+            return False
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO style_samples (
+                id, channel, persona_id, domain, context, reply, tags_json, source, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(sample.get("id") or uuid4()),
+                channel,
+                persona_id,
+                domain,
+                context,
+                reply[:1200],
+                json.dumps([str(t) for t in tags if isinstance(t, str) and t.strip()], ensure_ascii=False),
+                source,
+                created_at,
+            ),
+        )
+        return cur.rowcount > 0
+
+
 def record_journal_event(event: dict, base_dir: Path | str | None = None) -> bool:
     if not isinstance(event, dict) or not event.get("id"):
         return False
@@ -230,29 +461,257 @@ def record_journal_event(event: dict, base_dir: Path | str | None = None) -> boo
         inserted = cur.rowcount > 0
 
     lesson = str(draft.get("styleLesson") or "").strip()
-    if inserted and lesson:
-        record_style_rule(
-            lesson,
-            persona=str(event.get("persona") or ""),
-            domain=domain,
-            scene=str(event.get("scene") or ""),
-            base_dir=base_dir,
-        )
+    route = str(draft.get("lessonRoute") or "").strip()
+    persona_id = str(event.get("persona") or "me").strip() or "me"
+    if inserted and event.get("kind") == "sent_observed":
+        sent_text = str(event.get("sentText") or "").strip()
+        if len(sent_text) >= 4:
+            sample_source = (
+                "unassisted" if event.get("unassisted")
+                else ("edited" if event.get("manuallyEdited") else "sent_as_is")
+            )
+            record_style_sample(
+                {
+                    "id": str(event["id"]),
+                    "personaId": persona_id,
+                    "channel": str(event.get("channel") or ("im" if event.get("thread") else "comment")),
+                    "domain": domain,
+                    "context": str(event.get("sourceText") or ""),
+                    "reply": sent_text,
+                    "source": sample_source,
+                    "createdAt": str(event.get("at") or datetime.now(timezone.utc).isoformat()),
+                },
+                base_dir=base_dir,
+            )
+    if inserted and lesson and route != "ephemeral":
+        if route == "source_patch":
+            old_text = ""
+            new_text = lesson
+            if "→" in lesson:
+                parts = [p.strip() for p in lesson.split("→", 1)]
+                if len(parts) == 2 and parts[1]:
+                    old_text, new_text = parts[0], parts[1]
+            record_source_patch(
+                {
+                    "targetFile": str(draft.get("patchTarget") or "").strip(),
+                    "oldText": old_text,
+                    "newText": new_text,
+                    "reason": str(event.get("instruction") or lesson)[:240],
+                },
+                domain=domain,
+                base_dir=base_dir,
+            )
+        elif route == "voice":
+            merge_pref_slot_local("voice", lesson, persona=persona_id, domain="general", base_dir=base_dir)
+        elif route == "domain_rule" and domain and domain != "general":
+            merge_pref_slot_local("domain_rule", lesson, persona=persona_id, domain=domain, base_dir=base_dir)
+        else:
+            target_slot = "domain_rule" if (domain and domain != "general") else "voice"
+            merge_pref_slot_local(target_slot, lesson, persona=persona_id, domain=domain, base_dir=base_dir)
     return inserted
 
 
-def _style_notes_file(domain: str, base_dir: Path | str | None = None) -> Path:
+def _safe_persona_id(persona: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (persona or "me").strip()).strip("_")
+    return cleaned[:64] or "me"
+
+
+def _style_notes_file(domain: str, base_dir: Path | str | None = None, *, domains_dir: Path | str | None = None) -> Path:
     return (
-        domain_dir(domain, base_dir) / "style-lessons.md"
+        domain_dir(domain, base_dir, domains_dir=domains_dir) / "style-lessons.md"
         if domain and domain != "general"
         else core_dir(base_dir) / "style-lessons.md"
     )
 
 
+def voice_prefs_file(persona: str = "me", base_dir: Path | str | None = None) -> Path:
+    return core_dir(base_dir) / "voice-prefs" / f"{_safe_persona_id(persona)}.md"
+
+
+def domain_prefs_file(
+    domain: str,
+    base_dir: Path | str | None = None,
+    *,
+    domains_dir: Path | str | None = None,
+) -> Path:
+    if not domain or domain == "general":
+        raise ValueError("业务口径槽需要具体 domain。")
+    return domain_dir(domain, base_dir, domains_dir=domains_dir) / "domain-prefs.md"
+
+
+def pending_patches_file(
+    domain: str = "general",
+    base_dir: Path | str | None = None,
+    *,
+    domains_dir: Path | str | None = None,
+) -> Path:
+    if domain and domain != "general":
+        return domain_dir(domain, base_dir, domains_dir=domains_dir) / "pending-patches.jsonl"
+    return core_dir(base_dir) / "pending-patches.jsonl"
+
+
 def _strip_style_prefix(line: str) -> str:
     if line.startswith("- [") and "] " in line:
         return line.split("] ", 1)[1].strip()
-    return line.lstrip("- ").strip()
+    return line.lstrip("-•* ").strip()
+
+
+def _normalize_slot_lines(text: str, *, max_lines: int = 15) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in (text or "").splitlines():
+        item = _strip_style_prefix(raw.strip())
+        item = re.sub(r"\s+", " ", item)[:240]
+        if not item:
+            continue
+        key = item.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(f"- {item}")
+    return out[-max_lines:]
+
+
+def _legacy_lines_for(persona: str, domain: str, scene: str = "", base_dir: Path | str | None = None, *, domains_dir: Path | str | None = None) -> list[str]:
+    legacy = _style_notes_file(domain or "general", base_dir, domains_dir=domains_dir)
+    if not legacy.is_file():
+        return []
+    lines = legacy.read_text(encoding="utf-8").splitlines()
+    exact_prefix = f"- [{scene}/{persona}] "
+    global_prefix = f"- [global/{persona}] "
+    persona_suffix = f"/{persona}] "
+    matched = [
+        line for line in lines
+        if line.strip()
+        and (
+            not line.startswith("- [")
+            or (scene and line.startswith(exact_prefix))
+            or line.startswith(global_prefix)
+            or (persona and persona_suffix in line)
+        )
+    ]
+    return _normalize_slot_lines("\n".join(matched), max_lines=15)
+
+
+def prefs_version(
+    persona: str = "me",
+    domain: str = "general",
+    base_dir: Path | str | None = None,
+    *,
+    domains_dir: Path | str | None = None,
+) -> str:
+    digest = hashlib.sha256()
+    candidates: list[Path] = [voice_prefs_file(persona or "me", base_dir), _style_notes_file("general", base_dir)]
+    if domain and domain != "general" and _DOMAIN_ID_RE.fullmatch(domain):
+        candidates.append(domain_prefs_file(domain, base_dir, domains_dir=domains_dir))
+        candidates.append(_style_notes_file(domain, base_dir, domains_dir=domains_dir))
+    else:
+        seen_doms: set[str] = set()
+        for dom_id in discover_domains(domains_dir):
+            seen_doms.add(dom_id)
+            candidates.append(domain_prefs_file(dom_id, base_dir, domains_dir=domains_dir))
+            candidates.append(_style_notes_file(dom_id, base_dir, domains_dir=domains_dir))
+        if base_dir is not None:
+            droot = data_root(base_dir) / "domains"
+            if droot.is_dir():
+                for entry in sorted(droot.iterdir()):
+                    if entry.is_dir() and _DOMAIN_ID_RE.fullmatch(entry.name) and entry.name not in seen_doms:
+                        candidates.append(entry / "domain-prefs.md")
+                        candidates.append(entry / "style-lessons.md")
+    for path in candidates:
+        if path.is_file():
+            try:
+                digest.update(str(path.name).encode("utf-8"))
+                digest.update(b"\0")
+                digest.update(path.read_bytes())
+                digest.update(b"\0")
+            except OSError:
+                continue
+    return digest.hexdigest()[:12]
+
+
+def write_pref_slot(
+    slot: str,
+    content: str,
+    *,
+    persona: str = "me",
+    domain: str = "general",
+    base_dir: Path | str | None = None,
+    domains_dir: Path | str | None = None,
+) -> str:
+    lines = _normalize_slot_lines(content, max_lines=15)
+    if slot == "voice":
+        target = voice_prefs_file(persona or "me", base_dir)
+    elif slot == "domain_rule":
+        target = domain_prefs_file(domain, base_dir, domains_dir=domains_dir)
+    else:
+        raise ValueError(f"未知偏好槽位：{slot}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(("\n".join(lines) + "\n") if lines else "", encoding="utf-8")
+    return prefs_version(persona, domain, base_dir, domains_dir=domains_dir)
+
+
+def merge_pref_slot_local(
+    slot: str,
+    rule_text: str,
+    *,
+    persona: str = "me",
+    domain: str = "general",
+    base_dir: Path | str | None = None,
+    domains_dir: Path | str | None = None,
+) -> bool:
+    clean = re.sub(r"\s+", " ", _strip_style_prefix((rule_text or "").strip()))[:240]
+    if not clean:
+        return False
+    if slot == "domain_rule" and domain and domain != "general":
+        target = domain_prefs_file(domain, base_dir, domains_dir=domains_dir)
+        existing = (
+            _normalize_slot_lines(target.read_text(encoding="utf-8"), max_lines=15)
+            if target.is_file()
+            else _legacy_lines_for(persona or "me", domain, "", base_dir, domains_dir=domains_dir)
+        )
+    else:
+        target = voice_prefs_file(persona or "me", base_dir)
+        existing = (
+            _normalize_slot_lines(target.read_text(encoding="utf-8"), max_lines=15)
+            if target.is_file()
+            else _legacy_lines_for(persona or "me", "general", "", base_dir)
+        )
+    if any(_strip_style_prefix(line).casefold() == clean.casefold() for line in existing):
+        return False
+    merged = (existing + [f"- {clean}"])[-15:]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("\n".join(merged) + "\n", encoding="utf-8")
+    return True
+
+
+def read_slotted_prefs(
+    persona: str = "me",
+    domain: str = "general",
+    scene: str = "",
+    base_dir: Path | str | None = None,
+    *,
+    domains_dir: Path | str | None = None,
+) -> dict:
+    vp_file = voice_prefs_file(persona or "me", base_dir)
+    voice_lines = (
+        _normalize_slot_lines(vp_file.read_text(encoding="utf-8"), max_lines=15)
+        if vp_file.is_file()
+        else _legacy_lines_for(persona or "me", "general", scene, base_dir)
+    )
+    domain_lines: list[str] = []
+    if domain and domain != "general" and _DOMAIN_ID_RE.fullmatch(domain):
+        dp_file = domain_prefs_file(domain, base_dir, domains_dir=domains_dir)
+        domain_lines = (
+            _normalize_slot_lines(dp_file.read_text(encoding="utf-8"), max_lines=15)
+            if dp_file.is_file()
+            else _legacy_lines_for(persona or "me", domain, scene, base_dir, domains_dir=domains_dir)
+        )
+    return {
+        "voicePrefs": "\n".join(voice_lines).strip(),
+        "domainPrefs": "\n".join(domain_lines).strip(),
+        "prefsVersion": prefs_version(persona, domain, base_dir, domains_dir=domains_dir),
+    }
 
 
 def record_style_rule(
@@ -261,21 +720,181 @@ def record_style_rule(
     persona: str,
     domain: str = "general",
     scene: str = "global",
+    slot: str = "",
     base_dir: Path | str | None = None,
+    domains_dir: Path | str | None = None,
 ) -> bool:
-    clean = re.sub(r"\s+", " ", (rule_text or "").strip())[:240]
-    if not clean:
-        return False
-    notes_file = _style_notes_file(domain or "general", base_dir)
-    notes_file.parent.mkdir(parents=True, exist_ok=True)
-    if notes_file.is_file():
-        recent = notes_file.read_text(encoding="utf-8").splitlines()[-40:]
-        if any(_strip_style_prefix(line) == clean for line in recent):
-            return False
-    tag = f"{scene or 'global'}/{persona or ''}".strip("/")
-    with open(notes_file, "a", encoding="utf-8") as fp:
-        fp.write(f"- [{tag}] {clean}\n")
-    return True
+    resolved_slot = slot if slot in ("voice", "domain_rule") else (
+        "domain_rule" if (domain and domain != "general") else "voice"
+    )
+    return merge_pref_slot_local(
+        resolved_slot,
+        rule_text,
+        persona=persona or "me",
+        domain=domain or "general",
+        base_dir=base_dir,
+        domains_dir=domains_dir,
+    )
+
+
+def record_source_patch(
+    patch: dict,
+    *,
+    domain: str = "general",
+    base_dir: Path | str | None = None,
+    domains_dir: Path | str | None = None,
+) -> dict | None:
+    if not isinstance(patch, dict):
+        return None
+    new_text = re.sub(r"\s+", " ", str(patch.get("newText") or "").strip())[:600]
+    if not new_text:
+        return None
+    old_text = re.sub(r"\s+", " ", str(patch.get("oldText") or "").strip())[:400]
+    target_file = str(patch.get("targetFile") or "").strip()[:160]
+    reason = re.sub(r"\s+", " ", str(patch.get("reason") or "").strip())[:240]
+    dom = domain if (domain and domain != "general" and _DOMAIN_ID_RE.fullmatch(domain)) else "general"
+    pfile = pending_patches_file(dom, base_dir, domains_dir=domains_dir)
+    pfile.parent.mkdir(parents=True, exist_ok=True)
+    if pfile.is_file():
+        for raw in pfile.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if (
+                row.get("status") == "pending"
+                and row.get("targetFile", "") == target_file
+                and str(row.get("newText", "")).casefold() == new_text.casefold()
+            ):
+                return None
+    item = {
+        "id": str(patch.get("id") or uuid4()),
+        "at": str(patch.get("at") or datetime.now(timezone.utc).isoformat()),
+        "domain": dom,
+        "targetFile": target_file,
+        "oldText": old_text,
+        "newText": new_text,
+        "reason": reason,
+        "status": "pending",
+    }
+    with open(pfile, "a", encoding="utf-8") as fp:
+        fp.write(json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n")
+    return item
+
+
+def _iter_patch_files(base_dir: Path | str | None = None, *, domains_dir: Path | str | None = None) -> list[tuple[str, Path]]:
+    files: list[tuple[str, Path]] = [("general", pending_patches_file("general", base_dir))]
+    for dom_id in discover_domains(domains_dir):
+        files.append((dom_id, pending_patches_file(dom_id, base_dir, domains_dir=domains_dir)))
+    if base_dir is not None:
+        droot = data_root(base_dir) / "domains"
+        if droot.is_dir():
+            seen = {dom for dom, _ in files}
+            for entry in sorted(droot.iterdir()):
+                if entry.is_dir() and _DOMAIN_ID_RE.fullmatch(entry.name) and entry.name not in seen:
+                    files.append((entry.name, entry / "pending-patches.jsonl"))
+    return files
+
+
+def list_pending_patches(base_dir: Path | str | None = None, *, domains_dir: Path | str | None = None) -> list[dict]:
+    out: list[dict] = []
+    for _, pfile in _iter_patch_files(base_dir, domains_dir=domains_dir):
+        if not pfile.is_file():
+            continue
+        for raw in pfile.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("status") == "pending":
+                out.append(row)
+    out.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
+    return out
+
+
+def resolve_source_patch(
+    patch_id: str,
+    action: str,
+    *,
+    domain: str = "",
+    base_dir: Path | str | None = None,
+    domains_dir: Path | str | None = None,
+) -> dict:
+    if action not in ("apply", "dismiss"):
+        raise ValueError("无效操作，仅支持 apply 或 dismiss。")
+    candidates = (
+        [(domain, pending_patches_file(domain, base_dir, domains_dir=domains_dir))]
+        if domain
+        else _iter_patch_files(base_dir, domains_dir=domains_dir)
+    )
+    for dom_id, pfile in candidates:
+        if not pfile.is_file():
+            continue
+        rows = []
+        found = None
+        for raw in pfile.read_text(encoding="utf-8").splitlines():
+            if not raw.strip():
+                continue
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if row.get("id") == patch_id and row.get("status") == "pending":
+                found = row
+            rows.append(row)
+        if not found:
+            continue
+        if action == "apply":
+            applied_to = _apply_patch_to_domain_source(found, dom_id, domains_dir=domains_dir, base_dir=base_dir)
+            found["appliedTo"] = applied_to
+        found["status"] = "applied" if action == "apply" else "dismissed"
+        found["resolvedAt"] = datetime.now(timezone.utc).isoformat()
+        pfile.write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows) + "\n",
+            encoding="utf-8",
+        )
+        return found
+    raise ValueError("未找到对应的待审补丁。")
+
+
+def _apply_patch_to_domain_source(
+    patch: dict,
+    domain: str,
+    *,
+    domains_dir: Path | str | None = None,
+    base_dir: Path | str | None = None,
+) -> str:
+    spec = discover_domains(domains_dir).get(domain) if (domain and domain != "general") else None
+    if not spec:
+        slot = "domain_rule" if (domain and domain != "general") else "voice"
+        merge_pref_slot_local(slot, patch.get("newText") or "", domain=domain or "general", base_dir=base_dir, domains_dir=domains_dir)
+        return slot
+    base: Path = spec["_dir"].resolve()
+    rel = str(patch.get("targetFile") or "").strip()
+    if not rel:
+        rel = str(spec.get("rulesFile") or spec.get("replyLibrary") or "RULES.md").strip()
+    target = (base / rel).resolve()
+    if (
+        not target.is_relative_to(base)
+        or target.name == "domain.json"
+        or target.suffix.lower() not in (".md", ".txt")
+    ):
+        raise ValueError("补丁目标文件不合法，仅允许修改业务域内的 .md/.txt 文档。")
+    old_text = str(patch.get("oldText") or "").strip()
+    new_text = str(patch.get("newText") or "").strip()
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if target.is_file():
+        content = target.read_text(encoding="utf-8")
+        if old_text and old_text in content:
+            updated = content.replace(old_text, new_text, 1)
+        else:
+            sep = "" if content.endswith("\n") else "\n"
+            updated = f"{content}{sep}\n- [修订更新 {today}] {new_text}\n"
+        target.write_text(updated, encoding="utf-8")
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"- [修订更新 {today}] {new_text}\n", encoding="utf-8")
+    return str(target.relative_to(base))
 
 
 def record_insight(item: dict, base_dir: Path | str | None = None) -> bool:
@@ -324,21 +943,10 @@ def read_guidance(
     base_dir: Path | str | None = None,
     domain: str = "general",
 ) -> str:
-    notes_file = _style_notes_file(domain or "general", base_dir)
-    if not notes_file.is_file():
-        return ""
-    lines = notes_file.read_text(encoding="utf-8").splitlines()
-    exact_prefix = f"- [{scene}/{persona}] "
-    global_prefix = f"- [global/{persona}] "
-    persona_suffix = f"/{persona}] "
-    matched = [
-        line for line in lines
-        if not line.startswith("- [")
-        or line.startswith(exact_prefix)
-        or line.startswith(global_prefix)
-        or (domain == "general" and persona and persona_suffix in line)
-    ]
-    return "\n".join(matched[-20:]).strip()
+    slotted = read_slotted_prefs(persona or "me", domain=domain or "general", scene=scene or "", base_dir=base_dir)
+    if domain and domain != "general":
+        return slotted["domainPrefs"]
+    return slotted["voicePrefs"]
 
 
 def _read_json(path: Path, fallback: dict) -> dict:

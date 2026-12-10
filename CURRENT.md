@@ -1,9 +1,9 @@
 # Sidecar 当前真记忆
 
-> Updated: 2026-12-08 (UTC+8) | Scope: sidecar | Limit: <=50 lines
+> Updated: 2026-12-11 (UTC+8) | Scope: sidecar | Limit: <=50 lines
 
 ## 在途推进
-- 当前版本：`v0.4.4-alpha.1`（站点适配与业务资料包彻底解耦；`local/` 拆为三层自定义能力；通用框架剥离私人业务与 `desk` 硬编码）。
+- 当前版本：`v0.4.4`（站点适配与业务资料包彻底解耦；`local/` 拆为三层自定义能力；通用框架剥离私人业务与 `desk` 硬编码）。
 - 顶层结构：`extension/`（通用 Chrome 扩展）、`engine/`（通用伴侣与引擎）、`local/`（三层自定义：`sites / personas / domains` + `data/core`）、`docs/`。
 - 推理通道采用「本机 `codex exec` 优先 + API Key 自动兜底」双模式；默认本机参数为 `gpt-6.2-sol` / 思考强度 `low` / 服务档位 `ultrafast`（超快）。
 

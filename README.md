@@ -6,12 +6,12 @@
 
 *上半屏「我的分身」拟稿并实时学习你的说话风格，下半屏「同屏陪逛席」看名人视角吐槽与示范回法，一键「借这角度让我说」。*
 
-[![Version](https://img.shields.io/badge/version-0.4.3-007aff?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.4.4-007aff?style=flat-square)](CHANGELOG.md)
 [![Chrome MV3](https://img.shields.io/badge/Chrome-MV3%20Side%20Panel-4285F4?style=flat-square&logo=googlechrome&logoColor=white)](extension/manifest.json)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B%20Zero--Deps-3776AB?style=flat-square&logo=python&logoColor=white)](engine/bridge/server.py)
 [![License: MIT](https://img.shields.io/badge/License-MIT-28cd41?style=flat-square)](LICENSE)
 
-[稳定版 v0.4.3](https://github.com/Senmart/sidecar/releases/tag/v0.4.3) · [预发布入口](https://github.com/Senmart/sidecar/releases) · [快速上手](#快速上手) · [核心架构](#核心架构) · [版本历史](docs/history.md) · [变更日志](CHANGELOG.md)
+[稳定版 v0.4.4](https://github.com/Senmart/sidecar/releases/tag/v0.4.4) · [预发布入口](https://github.com/Senmart/sidecar/releases) · [快速上手](#快速上手) · [核心架构](#核心架构) · [版本历史](docs/history.md) · [变更日志](CHANGELOG.md)
 
 </div>
 
@@ -119,7 +119,7 @@ sidecar/
 
 - 刷新需要陪逛或回复的网页（新站点可点**「加入白名单」**，也可按侧栏引导复制内置提示词让 Agent 生成专属站点适配，详见 [定制个人站点指南](docs/SITE_ADAPTER_PROMPT.md)）。
 - 顶栏右侧下拉可按站点单独切换 **高价值自动 / 开页自动 / 仅手动**。
-- 填入回复框前由你核对并手动发送；需要微调时可直接使用底部快捷胶囊（`更短 / 去追问 / 加致歉 / 柔和点`）或输入一句中文要求重写。
+- 填入回复框前由你核对并手动发送；需要微调时可使用当前草稿的快捷改写建议，或输入一句中文要求重写。
 
 ---
 

@@ -7,7 +7,7 @@
   "activation": "whitelist",
   "capture": {
     "site": "xiaohongshu",
-    "detailOnlyAuto": true,
+    "detailOnlyAuto": false,
     "replyTrigger": ".comment-item .reply, .comment-item .reply-icon",
     "authorBadge": ".author-wrapper .tag, .tag-item, .author-tag",
     "replyTo": ".reply-user, .replied-name, .reply-target",
@@ -38,8 +38,21 @@
         "author": ".author-wrapper .name, .author-wrapper .username, .author .name, .username",
         "authorLink": "a[href*=\"/user/profile/\"]",
         "title": ".footer .title, .title",
-        "body": ".desc"
+        "body": ".desc",
+        "browseLabel": "笔记卡片",
+        "images": "a.cover img"
+      },
+      {
+        "target": ".user-page .user-info:has(.user-name)",
+        "title": ".user-name",
+        "body": ".user-desc",
+        "browseLabel": "作者主页"
       }
-    ]
+    ],
+    "commentGroup": ".parent-comment",
+    "composer": "#content-textarea",
+    "replyBanner": ".engage-bar .reply-content",
+    "replyAuthor": ".reply",
+    "replyExcerpt": ".content"
   }
 }

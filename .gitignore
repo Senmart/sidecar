@@ -5,6 +5,7 @@ __pycache__/
 .env.*
 dist/
 engine/dist/
+/data/
 local/data/
 local/sites/*.json
 !local/sites/xiaohongshu.json

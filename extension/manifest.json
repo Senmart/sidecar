@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "Sidecar",
-  "version": "0.4.4.2",
-  "version_name": "0.4.4-alpha.1",
+  "version": "0.4.4",
+  "version_name": "0.4.4",
   "description": "AI 原生网页与会话表达副驾：优先本机 Codex CLI，无本机环境时自动回落 API Key，提供中文审核、一键填框与快捷微调。",
   "permissions": [
     "storage",
@@ -50,6 +50,10 @@
   },
   "side_panel": {
     "default_path": "sidepanel.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1yoTL4dMiF1NKv7DPvjlEIpXMAe+9GJHh9ki0qHbBFNyt6aAycUa5nEObN4R6DqgT8uqPexdIHHcDncxY0AgDiWl0G7/QkZbRNO50QKN0li1AOT6xBxaoB3M3eoCTctAeGxS9fC7qt1ix8sAv4p6rSvpfw20GHV8LxWv27t5K3vfR2EZuc8DHGiMZoNGHzJrT2mF7igTMK778Kvov3Ejc6tFFIFEWcZq2Yy1x2X5JeNEbq6Am7uZ94vFnrj4bcEbQd6L16DYVIAD8e9aipjP1JDGYotgiNA+luRonsE9A0Mv8BatrfPy52S5IvpFw0xlpp7qbgkdxKFEHJTomb5EGwIDAQAB"
 }

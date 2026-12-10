@@ -25,13 +25,17 @@
           <path d="M13.5 2.75v2.75h-2.75" />
         </svg>
       </button>
-      <button type="button" id="settingsToggleBtn" class="icon-btn" title="设置" aria-label="打开设置" aria-pressed="false">
-        <svg class="icon-gear" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="8" cy="8" r="2.2" />
-          <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" />
+      <button type="button" id="historyToggleBtn" class="icon-btn" title="历史记录" aria-label="历史记录">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l3 2" />
         </svg>
-        <svg class="icon-back hidden" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M10 3.5 5.5 8 10 12.5" />
+      </button>
+      <button type="button" id="settingsToggleBtn" class="icon-btn" title="打开上手指南与设置" aria-label="打开上手指南与设置">
+        <svg class="icon-gear" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+          <circle cx="12" cy="12" r="3" />
         </svg>
       </button>
     </div>
@@ -39,6 +43,17 @@
 
   <main>
     <section id="tab-live" class="tab-panel active">
+      <section id="channelNoticeCard" class="card whitelist-guide hidden" aria-label="AI 服务未配置">
+        <div class="settings-row">
+          <h2>还没配置 AI 服务</h2>
+          <span class="blueprint-badge warn">待配置</span>
+        </div>
+        <p class="muted-copy">启动本机服务或填写 API Key 后，就能开始自动帮写回复和一起逛网页。</p>
+        <div class="guide-actions">
+          <button type="button" id="openOptionsNoticeBtn" class="btn-pill btn-primary-xs">打开上手指南与设置</button>
+        </div>
+      </section>
+
       <section id="contextCard" class="card context-card hidden">
         <div id="contextMeta" class="context-head">
           <div class="context-who">
@@ -57,6 +72,9 @@
           <div id="ctxText" class="ctx-body"></div>
           <div id="ctxFullPopover" class="ctx-full-popover" aria-hidden="true"></div>
         </div>
+        <div id="backgroundEditorWrap" class="context-bg-wrap">
+          <textarea id="backgroundInput" class="context-bg-input" rows="2" maxlength="1200" placeholder="补充本轮背景（获焦即取消自动生成，下次生成时附带）…" aria-label="补充本轮背景"></textarea>
+        </div>
       </section>
 
       <div id="siteActions" class="site-actions">
@@ -70,11 +88,11 @@
           <h2>定制个人站点适配</h2>
           <span class="step-pill optional">新手引导</span>
         </div>
-        <p class="muted-copy">点「加入白名单」即可先用通用读取与划词；若希望像标配小红书一样精准识别正文、评论、博主/路人或私域会话，可让你的 Agent 自动生成站点适配文件：</p>
+        <p class="muted-copy">加入白名单后可先用划词。定制适配还能让陪逛席读懂当前卡片，并在切换页面时跟上你的关注对象。</p>
         <ol class="guide-steps">
-          <li><strong>让 Agent 读架构</strong>：发送下方提示词给你的 Coding Agent（推荐<strong>旗舰模型 · 中等思考强度</strong>），自动对照 Sidecar 架构与标配小红书示例。</li>
-          <li><strong>无头抓取 DOM（可选，省 Token）</strong>：使用 <code>ego lite --headless</code> 模式抓取目标网页结构。</li>
-          <li><strong>生成并启用</strong>：产出 <code>local/sites/&lt;站点&gt;.json</code> 站点适配文件，在引导页「本机站点适配」勾选启用（个人站点自动隔离不入公开仓）。</li>
+          <li>打开常用列表和一个详情页，复制提示词给能访问 Sidecar 项目的 Agent。告诉它你还常逛哪些子页面。</li>
+          <li>让 Agent 实测两种动作：停留在卡片上看陪逛反应，进入详情后核对评论或会话对象。</li>
+          <li>连接本机伴侣，在设置页「本机站点适配」勾选站点，刷新目标网页后试一次。</li>
         </ol>
         <div class="guide-actions">
           <button type="button" id="copyLiveSitePromptBtn" class="btn-pill btn-primary-xs">复制定制提示词</button>
@@ -97,15 +115,15 @@
 
       <div id="prevRoundContainer" class="prev-round-container hidden" aria-label="上一轮分析"></div>
 
-      <div id="hooksStrip" class="hooks-strip hidden" aria-label="高能评论切入点"></div>
+      <div id="hooksStrip" class="hooks-strip hidden" aria-label="值得回的评论"></div>
 
-      <section id="companionDock" class="companion-dock hidden" aria-label="同屏陪逛席">
+      <section id="companionDock" class="companion-dock hidden" aria-label="其他视角">
         <div class="companion-head">
           <button type="button" id="companionToggleBtn" class="companion-toggle" aria-expanded="true">
             <span id="companionChevron" class="companion-chevron" aria-hidden="true">▾</span>
-            <span id="companionTitle">陪逛</span>
+            <span id="companionTitle">其他视角</span>
           </button>
-          <div id="companionTabs" class="companion-tabs" aria-label="参谋状态"></div>
+          <div id="companionTabs" class="companion-tabs" aria-label="视角列表"></div>
           <div id="companionSummonWrap" class="companion-summon-wrap">
             <button type="button" id="companionSummonBtn" class="companion-summon-btn" title="点名补充其他视角" aria-haspopup="true" aria-expanded="false">+</button>
             <div id="companionSummonPopover" class="companion-summon-popover hidden" role="menu"></div>
@@ -115,273 +133,6 @@
           <div id="companionCards" class="companion-cards"></div>
         </div>
       </section>
-    </section>
-
-    <section id="tab-setup" class="tab-panel setup-view" aria-label="环境检查与新手引导">
-      <section class="card settings-card blueprint-card">
-        <div class="settings-row">
-          <div>
-            <h2>Sidecar 运行蓝图</h2>
-            <p class="muted-copy">先打通推理通道，再按需挂载资料与站点。</p>
-          </div>
-          <span id="blueprintModeBadge" class="blueprint-badge warn">待配置</span>
-        </div>
-        <div class="blueprint-flow" aria-label="工作流程">
-          <div class="bp-step ok">
-            <span class="bp-num">1</span>
-            <span class="bp-label">读取网页</span>
-          </div>
-          <span class="bp-arrow" aria-hidden="true">→</span>
-          <div id="bpStepModel" class="bp-step warn">
-            <span class="bp-num">2</span>
-            <span class="bp-label">AI 拟稿</span>
-          </div>
-          <span class="bp-arrow" aria-hidden="true">→</span>
-          <div class="bp-step ok">
-            <span class="bp-num">3</span>
-            <span class="bp-label">人工填入</span>
-          </div>
-        </div>
-        <p id="envPrivacyDesc" class="env-desc blueprint-privacy">正在检查当前通道与资料边界…</p>
-        <div class="blueprint-modes" aria-label="两种核心工作模式">
-          <div class="bp-mode-card">
-            <div class="bp-mode-title">模式 1 · 公域同屏陪逛与辅助表达</div>
-            <p class="bp-mode-desc">自动区分博主与路人，点开笔记看图即预热、水评静默；上屏「我的分身」出稿并记住长期风格，下屏「陪逛席」按话题相关性自动唤起 1–3 位名人视角（常规内容静默），支持单卡标签切换与一键「借这角度」。</p>
-          </div>
-          <div class="bp-mode-card">
-            <div class="bp-mode-title">模式 2 · 私域会话跟进（IM / 邮件 / 客服）</div>
-            <p class="bp-mode-desc">完整保留 1 对 1 对话上下文、要点计数、实时话术检索与防串窗填入；日常寒暄自动静默保持清爽，遇到商务博弈自动唤起高相关参谋，也可随时点「+」点名补充。</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="card settings-card">
-        <div class="settings-row">
-          <div class="step-heading">
-            <span class="step-pill">第 1 步 · 必填</span>
-            <h2>打通推理通道（二选一）</h2>
-          </div>
-          <button type="button" id="recheckEnvBtn" class="btn-chip">重新检测</button>
-        </div>
-
-        <div class="env-list">
-          <div class="env-row">
-            <span id="envBridgeDot" class="env-dot"></span>
-            <div class="env-meta">
-              <div class="env-title">方式 A · 本机伴侣 + Codex</div>
-              <div id="envBridgeDesc" class="env-desc">检测中…</div>
-            </div>
-          </div>
-
-          <div id="bridgeCmdBox" class="cmd-box hidden">
-            <div class="cmd-box-head">
-              <span class="env-desc">在终端输入 <code>pwd</code> 查看当前位置。用 <code>cd</code> 切换到含有 <code>engine/</code> 的 Sidecar 源码目录。</span>
-            </div>
-            <div class="revision-form">
-              <input type="text" id="bridgeCmdInput" class="revision-input mono" value="cd &quot;/path/to/sidecar&quot; && python3 engine/bridge/server.py" aria-label="启动本机伴侣的完整终端命令" />
-              <button type="button" id="copyBridgeCmdBtn" class="btn-pill revision-submit">复制命令</button>
-            </div>
-            <div class="cmd-hint">把示例路径换成实际路径。macOS 可在终端输入 <code>cd </code>，将源码文件夹拖到终端后按回车，再执行 <code>python3 engine/bridge/server.py</code>。在侧栏点「重新检测」。</div>
-          </div>
-
-          <div class="env-row">
-            <span id="envModelDot" class="env-dot"></span>
-            <div class="env-meta">
-              <div class="env-title">当前推理通道与耗时</div>
-              <div id="envModelDesc" class="env-desc">检测中…</div>
-              <div id="replyTimeStats" class="env-desc" role="status"></div>
-            </div>
-          </div>
-        </div>
-
-        <details id="setupApiDetails" class="setup-api-details">
-          <summary id="setupApiSummary">方式 B · 或使用远端 API（无需启动本机伴侣）</summary>
-          <div class="setup-api-body">
-            <p class="muted-copy">填写服务商的 API 配置。拟稿时，当前对话与选中的参考资料会发往所用服务商。</p>
-            <div class="form-group">
-              <label for="setupProviderSelect">API 通道</label>
-              <select id="setupProviderSelect">
-                <option value="openai">OpenAI 兼容接口</option>
-                <option value="gemini">Gemini</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="setupApiKeyInput">API Key</label>
-              <input type="password" autocomplete="off" id="setupApiKeyInput" placeholder="sk-... 或 AIza..." />
-            </div>
-            <div id="setupBaseUrlGroup" class="form-group">
-              <label for="setupBaseUrlInput">接口地址</label>
-              <input id="setupBaseUrlInput" placeholder="https://api.openai.com/v1" />
-            </div>
-            <div class="form-group">
-              <label for="setupModelInput">远端模型（可选，有需要可填写服务商提供的名称）</label>
-              <input id="setupModelInput" placeholder="如 gpt-4o-mini / gemini-2.5-flash" />
-            </div>
-            <div class="settings-footer">
-              <button type="button" id="saveSetupApiBtn" class="btn-pill btn-primary-xs">保存 API 配置</button>
-              <span id="setupApiMsg" class="config-msg" role="status"></span>
-            </div>
-          </div>
-        </details>
-      </section>
-
-      <section id="setupSitesCard" class="card settings-card hidden">
-        <div class="step-heading">
-          <span class="step-pill optional">第 2 步 · 站点适配</span>
-          <h2>本机站点适配（网页与会话抓取）</h2>
-        </div>
-        <p class="muted-copy">独立管理各网站的精准正文、评论与会话填入规则（位于 <code>local/sites/</code>），与业务资料解耦。</p>
-        <div id="setupSitesList" class="env-list"></div>
-      </section>
-
-      <section id="setupDomainsCard" class="card settings-card hidden">
-        <div class="step-heading">
-          <span class="step-pill optional">第 3 步 · 业务资料</span>
-          <h2>本机业务资料包（话术 + 规则 + 运行数据）</h2>
-        </div>
-        <p class="muted-copy">每个业务包整合对应话术库、规则与运行迭代数据（位于 <code>local/domains/</code>）；进入默认站点自动挂载，其他站点可按需勾选。</p>
-        <div id="setupDomainsList" class="env-list"></div>
-      </section>
-
-      <section class="card settings-card">
-        <div class="step-heading">
-          <span class="step-pill optional">可选 · 通用配置</span>
-          <h2>通用网页白名单与内置配置</h2>
-        </div>
-        <p class="muted-copy">已内置默认分身与 5 大特质分类名人陪逛视角（系统破局、商业逆向、高情商表达、个体杠杆、常识底线），各站点可在顶栏单独切换「开页自动 / 高价值自动 / 仅手动」。勾选常用站点或添加域名即可划词/读正文。</p>
-        <div id="setupSitesGrid" class="site-chip-grid"></div>
-        <div class="revision-form setup-site-add">
-          <input type="text" id="setupSiteInput" class="revision-input" placeholder="添加域名，如 zhihu.com" aria-label="添加白名单域名" />
-          <button type="button" id="setupSiteAddBtn" class="btn-pill revision-submit">添加</button>
-        </div>
-
-        <details id="setupCustomSiteDetails" class="setup-optional-import">
-          <summary>新手引导：如何用 Agent 定制个人站点适配</summary>
-          <div class="guide-body">
-            <ol class="guide-steps">
-              <li><strong>让 Agent 读架构</strong>：推荐<strong>旗舰模型 · 中等思考强度</strong>，对照 Sidecar 架构与标配小红书示例生成。</li>
-              <li><strong>无头抓取 DOM（可选，省 Token）</strong>：使用 <code>ego lite --headless</code> 抓取目标网页结构。</li>
-              <li><strong>生成并启用</strong>：产出 <code>local/sites/&lt;站点&gt;.json</code> 并在上方「本机站点适配」勾选启用（自动隔离不入公开仓）。</li>
-            </ol>
-            <div class="guide-actions">
-              <button type="button" id="copySetupSitePromptBtn" class="btn-pill btn-primary-xs">复制定制提示词</button>
-              <span id="setupSitePromptMsg" class="config-msg" role="status"></span>
-            </div>
-            <pre id="setupSitePromptPreview" class="prompt-preview mono"></pre>
-          </div>
-        </details>
-
-        <details class="setup-optional-import">
-          <summary>可选：手动导入临时资料包或人设 JSON</summary>
-          <div class="import-list">
-            <div class="import-item">
-              <div class="env-meta">
-                <div class="env-title">话术库（.md / .txt）</div>
-                <div id="importLibStatus" class="env-desc">未导入</div>
-              </div>
-              <div class="import-btns">
-                <button type="button" id="importLibBtn" class="btn-chip">导入</button>
-                <button type="button" id="clearLibBtn" class="btn-chip hidden">清空</button>
-              </div>
-              <input type="file" id="importLibFile" class="hidden" accept=".md,.txt,text/markdown,text/plain" />
-            </div>
-
-            <div class="import-item">
-              <div class="env-meta">
-                <div class="env-title">背景资料 / 规则（支持多选）</div>
-                <div id="importDocsStatus" class="env-desc">未导入</div>
-              </div>
-              <div class="import-btns">
-                <button type="button" id="importDocsBtn" class="btn-chip">导入</button>
-                <button type="button" id="clearDocsBtn" class="btn-chip hidden">清空</button>
-              </div>
-              <input type="file" id="importDocsFile" class="hidden" multiple accept=".md,.txt,.json,text/markdown,text/plain,application/json" />
-            </div>
-
-            <div class="import-item">
-              <div class="env-meta">
-                <div class="env-title">人设配置（.json）</div>
-                <div id="importPersonasStatus" class="env-desc">使用内置 3 个人设</div>
-              </div>
-              <div class="import-btns">
-                <button type="button" id="importPersonasBtn" class="btn-chip">导入</button>
-                <button type="button" id="exportPersonasBtn" class="btn-chip">模板</button>
-              </div>
-              <input type="file" id="importPersonasFile" class="hidden" multiple accept=".json,application/json" />
-            </div>
-          </div>
-        </details>
-        <div id="setupMsg" class="config-msg" role="status"></div>
-      </section>
-
-      <div class="setup-actions">
-        <button type="button" id="finishSetupBtn" class="btn-pill btn-primary-xs" disabled>开始使用</button>
-        <button type="button" id="skipSetupBtn" class="btn-pill">稍后配置</button>
-      </div>
-    </section>
-
-    <section id="tab-config" class="tab-panel settings-view">
-      <section class="card settings-card">
-        <div class="settings-row">
-          <div>
-            <h2>本机 Codex 优先</h2>
-            <p id="bridgeStatusText" class="muted-copy">检测本机伴侣…</p>
-          </div>
-          <button type="button" id="openSetupBtn" class="btn-chip">环境检查与引导</button>
-        </div>
-        <div class="form-group"><label for="localModel">本机模型 · 默认 gpt-6.2-sol</label><input id="localModel" value="gpt-6.2-sol"></div>
-        <div class="form-group"><label for="reasoning">思考强度 · 默认 low</label><select id="reasoning"><option selected>low</option><option>medium</option><option>high</option></select></div>
-        <div class="form-group"><label for="tier">速度 · 默认 ultrafast（超快）</label><select id="tier"><option value="ultrafast">ultrafast · 超快</option><option value="priority">priority · 优先</option></select></div>
-      </section>
-      <section class="card settings-card">
-        <h2>远端兜底</h2>
-        <p class="muted-copy">本机伴侣或 CLI 不可用时，使用此通道处理当前内容。</p>
-        <div class="form-group"><label for="providerSelect">API 通道</label><select id="providerSelect"><option value="openai">OpenAI 兼容接口</option><option value="gemini">Gemini</option></select></div>
-        <div class="form-group"><label for="apiKeyInput">API Key</label><input type="password" autocomplete="off" id="apiKeyInput"></div>
-        <div id="baseUrlGroup" class="form-group"><label for="baseUrlInput">接口地址</label><input id="baseUrlInput" placeholder="https://api.openai.com/v1"></div>
-        <div class="form-group"><label for="modelInput">远端模型</label><input id="modelInput" placeholder="服务商提供的模型名称"></div>
-      </section>
-      <section class="card settings-card">
-        <div class="form-group">
-          <label for="dwellSecInput">自动分析等待（秒，修改即保存）</label>
-          <div class="delay-row">
-            <div class="preset-group" role="group" aria-label="快捷等待时长">
-              <button type="button" class="preset-btn" data-delay="0">0s</button>
-              <button type="button" class="preset-btn" data-delay="1.5">1.5s</button>
-              <button type="button" class="preset-btn" data-delay="3">3s</button>
-            </div>
-            <input type="number" id="dwellSecInput" class="delay-input" required min="0" max="15" step="0.5" value="3" />
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label for="whitelistInput">白名单域名（每行一个）</label>
-          <textarea id="whitelistInput" rows="3"></textarea>
-        </div>
-
-        <details class="advanced-settings">
-          <summary>高级与兼容设置</summary>
-          <div class="advanced-body">
-            <div class="form-group">
-              <label for="personasJsonInput">人设配置（JSON，与 config/personas/*.json 同构）</label>
-              <textarea id="personasJsonInput" rows="7" class="mono"></textarea>
-            </div>
-
-            <div class="btn-row">
-              <button type="button" id="exportCalibBtn" class="btn-pill">导出校准日志</button>
-            </div>
-          </div>
-        </details>
-
-        <div class="settings-footer">
-          <button type="button" id="saveConfigBtn" class="btn-pill btn-primary-xs">保存设置</button>
-          <div id="configMsg" class="config-msg" role="status"></div>
-        </div>
-      </section>
-      <div class="settings-version" aria-label="扩展版本">
-        <span>Sidecar</span>
-        <span id="extVersion" class="mono tabular"></span>
-      </div>
     </section>
   </main>
 

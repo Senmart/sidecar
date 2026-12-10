@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sidecar · 上手指南与设置</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body class="options-body">
+  <div class="options-shell">
+    <aside class="options-nav" aria-label="页面导航">
+      <div class="nav-brand">
+        <img src="icons/sidecar-48.png" alt="Sidecar" class="nav-logo" width="32" height="32" />
+        <div class="nav-brand-text">
+          <div class="nav-title">Sidecar</div>
+          <div class="nav-meta">
+            <span id="extVersion" class="mono tabular">v0.4</span>
+            <span id="blueprintModeBadge" class="blueprint-badge warn">检测中</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="nav-links" aria-label="分区目录">
+        <a href="#quickstart" class="nav-link active" data-section="quickstart">
+          <span class="nav-dot"></span>
+          <span>快速上手与检测</span>
+        </a>
+        <a href="#blueprint" class="nav-link" data-section="blueprint">
+          <span class="nav-dot"></span>
+          <span>工作原理</span>
+        </a>
+        <a href="#capabilities" class="nav-link" data-section="capabilities">
+          <span class="nav-dot"></span>
+          <span>功能说明</span>
+        </a>
+        <a href="#workspace" class="nav-link" data-section="workspace">
+          <span class="nav-dot"></span>
+          <span>站点与资料管理</span>
+        </a>
+        <a href="#settings" class="nav-link" data-section="settings">
+          <span class="nav-dot"></span>
+          <span>模型与设置</span>
+        </a>
+        <a href="#history" class="nav-link" data-section="history">
+          <span class="nav-dot"></span>
+          <span>历史记录</span>
+        </a>
+        <a href="#about" class="nav-link" data-section="about">
+          <span class="nav-dot"></span>
+          <span>关于</span>
+        </a>
+      </nav>
+
+      <div class="nav-foot">
+        <p class="nav-foot-note">在此页保存的配置会实时同步到 Sidecar 侧栏，无需刷新扩展。</p>
+      </div>
+    </aside>
+
+    <main class="options-main">
+      <!-- 1. 快速上手与环境检测 -->
+      <section id="quickstart" class="opt-section" aria-label="快速上手与运行检测">
+        <div class="hero-card card">
+          <div class="hero-head">
+            <div>
+              <h1>Sidecar 上手指南与设置</h1>
+              <p class="hero-lead">浏览器里的沟通助手：读懂页面和聊天记录，按情况帮你拟稿、发问或保持安静，越用越顺手。</p>
+            </div>
+            <div class="hero-actions">
+              <button type="button" id="restartBridgeBtn" class="btn-pill hidden">重启本机服务</button>
+              <button type="button" id="recheckEnvBtn" class="btn-pill">重新检测环境</button>
+            </div>
+          </div>
+
+          <div class="blueprint-flow opt-flow" aria-label="四步工作流程">
+            <div class="bp-step ok">
+              <span class="bp-num">1</span>
+              <span class="bp-label">读懂页面</span>
+            </div>
+            <span class="bp-arrow" aria-hidden="true">→</span>
+            <div id="bpStepModel" class="bp-step warn">
+              <span class="bp-num">2</span>
+              <span class="bp-label">AI 分析</span>
+            </div>
+            <span class="bp-arrow" aria-hidden="true">→</span>
+            <div class="bp-step ok">
+              <span class="bp-num">3</span>
+              <span class="bp-label">决定怎么回</span>
+            </div>
+            <span class="bp-arrow" aria-hidden="true">→</span>
+            <div class="bp-step ok">
+              <span class="bp-num">4</span>
+              <span class="bp-label">越用越顺手</span>
+            </div>
+          </div>
+
+          <p id="envPrivacyDesc" class="env-desc blueprint-privacy">正在检查 AI 服务和资料状态…</p>
+        </div>
+
+        <section class="card opt-card">
+          <div class="settings-row">
+            <div class="step-heading">
+              <span class="step-pill">第 1 步 · 必填</span>
+              <h2>配置 AI 服务（二选一）</h2>
+            </div>
+            <div id="replyTimeStats" class="env-desc tabular" role="status"></div>
+          </div>
+
+          <div class="env-list">
+            <div class="env-row">
+              <span id="envBridgeDot" class="env-dot"></span>
+              <div class="env-meta">
+                <div class="env-title">方式 A · 本机服务 + Codex（推荐）</div>
+                <div id="envBridgeDesc" class="env-desc">检测中…</div>
+              </div>
+            </div>
+
+            <div id="bridgeCmdBox" class="cmd-box hidden">
+              <div class="cmd-box-head">
+                <span class="env-desc">在终端切换到含有 <code>engine/</code> 的 Sidecar 源码目录后运行：</span>
+              </div>
+              <div class="revision-form">
+                <input type="text" id="bridgeCmdInput" class="revision-input mono" value="cd &quot;/path/to/sidecar&quot; && python3 engine/bridge/server.py" aria-label="启动本机服务的终端命令" />
+                <button type="button" id="copyBridgeCmdBtn" class="btn-pill revision-submit">复制命令</button>
+              </div>
+              <div class="cmd-hint">把示例路径换成实际路径。macOS 可在终端输入 <code>cd </code>，把源码文件夹拖进终端按回车，再执行 <code>python3 engine/bridge/server.py</code>，然后点上方「重新检测环境」。</div>
+            </div>
+
+            <div class="env-row">
+              <span id="envModelDot" class="env-dot"></span>
+              <div class="env-meta">
+                <div class="env-title">当前 AI 服务状态</div>
+                <div id="envModelDesc" class="env-desc">检测中…</div>
+              </div>
+            </div>
+          </div>
+
+          <details id="setupApiDetails" class="setup-api-details">
+            <summary id="setupApiSummary">方式 B · 或使用备用 API（无需启动本机服务）</summary>
+            <div class="setup-api-body opt-form-grid">
+              <p class="muted-copy full-span">填写服务商 API 配置。拟稿时，当前对话与选中的参考资料会发往对应服务商。</p>
+              <div class="form-group">
+                <label for="setupProviderSelect">API 服务商</label>
+                <select id="setupProviderSelect">
+                  <option value="openai">OpenAI 兼容接口</option>
+                  <option value="gemini">Gemini</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="setupApiKeyInput">API Key</label>
+                <input type="password" autocomplete="off" id="setupApiKeyInput" placeholder="sk-... 或 AIza..." />
+              </div>
+              <div id="setupBaseUrlGroup" class="form-group">
+                <label for="setupBaseUrlInput">接口地址</label>
+                <input id="setupBaseUrlInput" placeholder="https://api.openai.com/v1" />
+              </div>
+              <div class="form-group">
+                <label for="setupModelInput">模型名称（可选）</label>
+                <input id="setupModelInput" placeholder="如 gpt-4o-mini / gemini-2.5-flash" />
+              </div>
+              <div class="settings-footer full-span">
+                <button type="button" id="saveSetupApiBtn" class="btn-pill btn-primary-xs">保存 API 配置</button>
+                <span id="setupApiMsg" class="config-msg" role="status"></span>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <section class="card opt-card" id="bootstrapPersonaCard">
+          <div class="step-heading">
+            <span class="step-pill">第 2 步 · 30 秒建档</span>
+            <h2>贴 3–5 条历史回复，让 AI 学会你的语气</h2>
+          </div>
+          <p class="muted-copy">贴入你平时在微信、小红书、邮件或评论区发过的 3–5 句原话（换行分隔）。Sidecar 会总结你的说话节奏、常用表达和不喜欢的风格，马上同步到侧栏。</p>
+          <div class="bootstrap-form">
+            <div class="form-group">
+              <label for="bootstrapSamplesInput">你的真实发言样本（3–5 条效果最好，支持中英文）</label>
+              <textarea id="bootstrapSamplesInput" rows="5" placeholder="例 1：先别急着上方案，先把卡点拆成两步看清楚。&#10;例 2：这块其实没那么玄乎，直接拿最小样本跑一轮最省时间。&#10;例 3：收到，周四前给你初版，有问题随时敲我。"></textarea>
+            </div>
+            <div class="bootstrap-row">
+              <div class="form-group">
+                <label for="bootstrapTaglineInput">风格标签（可选，2–6 字）</label>
+                <input id="bootstrapTaglineInput" maxlength="16" placeholder="如：直给务实 / 理性克制 / 温和敏锐" />
+              </div>
+              <div class="bootstrap-actions">
+                <button type="button" id="bootstrapPersonaBtn" class="btn-pill btn-primary-xs">生成我的语气风格</button>
+                <span id="bootstrapPersonaMsg" class="config-msg" role="status"></span>
+              </div>
+            </div>
+          </div>
+          <div id="bootstrapPersonaPreview" class="bootstrap-preview hidden"></div>
+        </section>
+
+        <section class="card opt-card">
+          <div class="step-heading">
+            <span class="step-pill optional">第 3 步 · 越用越顺手</span>
+            <h2>前三天怎么用最顺手</h2>
+          </div>
+          <ol class="quickstart-steps evolution-loop">
+            <li>
+              <strong>第 1 步（30 秒配好）</strong>：配好 AI 服务（本机服务或备用 API 都可以），贴 3–5 条原话定好语气，再把浏览器右上角的 Sidecar 图标固定到侧栏。
+            </li>
+            <li>
+              <strong>第 2 步（平时正常聊）</strong>：打开聊天或小红书。哪怕不用侧栏填入，你自己打字发出去的回复也会被记下来当语气参考；用侧栏草稿时，顺手改几句或让它微调，也会自动记住你的偏好。
+            </li>
+            <li>
+              <strong>第 3 步（越来越像你）</strong>：后面写草稿会自动参考你的历史习惯和相似回复，同时结合对方的真实反馈调整策略，不用手动折腾。
+            </li>
+          </ol>
+        </section>
+      </section>
+
+      <!-- 2. Sidecar 运行蓝图 -->
+      <section id="blueprint" class="opt-section" aria-label="Sidecar 工作原理">
+        <div class="section-header">
+          <h2>Sidecar 工作原理</h2>
+          <p class="muted-copy">怎么读懂页面、分析内容、决定回不回，以及怎么越用越顺手。</p>
+        </div>
+
+        <section class="card opt-card">
+          <div class="bp-card-head">
+            <h3>四步是怎么跑的</h3>
+            <span class="bp-meta-pill">本机优先 · 你来把关 · 持续改进</span>
+          </div>
+          <div class="bp-pipeline">
+            <article class="bp-stage">
+              <div class="bp-stage-head">
+                <span class="bp-stage-num">01</span>
+                <h4>读取页面和参考资料</h4>
+              </div>
+              <p class="bp-stage-lead">读准页面与会话结构，自动拼装当前任务所需的资料与人设。</p>
+              <ul class="bp-stage-list">
+                <li><code>local/sites/</code> 抓正文、评论、轮播图或私域多轮会话，合并连续来信、区分身份并 0ms 滤水评。</li>
+                <li>按域名挂载 <code>local/domains/</code> 话术/规则/PDF/价目与 <code>local/personas/</code> 人设。</li>
+                <li>聚焦临时背景框即暂停自动任务，防旧结果覆盖未提交输入。</li>
+              </ul>
+            </article>
+
+            <article class="bp-stage">
+              <div class="bp-stage-head">
+                <span class="bp-stage-num">02</span>
+                <h4>调用 AI 分析</h4>
+              </div>
+              <p class="bp-stage-lead">单次请求同步产出多角色反应，兼顾低延迟与本地可观测。</p>
+              <ul class="bp-stage-list">
+                <li>优先本机服务 + Codex CLI（<code>127.0.0.1:8791</code>），离线自动切换 OpenAI 兼容 / Gemini API。</li>
+                <li>单次联合返回身份关系（<code>XX 回应 XX</code>）、情绪词、动作短语、原文注意力高亮、主分身与 1–3 位参谋。</li>
+                <li>逐次记录开始/成功/失败/超时与用量，远端记录待伴侣恢复后补同步。</li>
+              </ul>
+            </article>
+
+            <article class="bp-stage">
+              <div class="bp-stage-head">
+                <span class="bp-stage-num">03</span>
+                <h4>三种处理方式</h4>
+              </div>
+              <p class="bp-stage-lead">依据充分才拟稿，缺背景或需转交先问询，无价值内容自动静默。</p>
+              <ul class="bp-stage-list">
+                <li><strong>拟稿</strong>：中文审核、双语分段对照、一键借参谋角度重写，防串窗填入且绝不自动发送。</li>
+                <li><strong>问询</strong>：缺关键背景、无话术依据或命中转交条件时出 1–2 问/转交建议，行内补充一跳重跑。</li>
+                <li><strong>静默</strong>：常规寒暄或低价值水评自动克制，随时可手动刷新或点名召唤。</li>
+              </ul>
+            </article>
+
+            <article class="bp-stage">
+              <div class="bp-stage-head">
+                <span class="bp-stage-num">04</span>
+                <h4>越用越顺手</h4>
+              </div>
+              <p class="bp-stage-lead">语气越来越像你，沟通经验越来越稳。</p>
+              <ul class="bp-stage-list">
+                <li><strong>说话语气（<code>voice</code>）</strong>：仅从手改与中文微调吸收语气、节奏与去 AI 腔禁忌，不拟合临场漏答或犹豫。</li>
+                <li><strong>沟通经验（<code>domain_rule</code>）</strong>：结合问询反馈与自动观测到的对方后续回响（<code>outcome_observed</code>），沉淀推进策略、转交分工与防踩坑纪律。</li>
+                <li>推翻静态文档旧口径时自动生成<strong>话术更新建议</strong>，确认后一键写入文档。</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="card opt-card">
+          <div class="bp-card-head">
+            <h3>三种处理方式</h3>
+            <span class="bp-meta-pill">reply · inquiry · silent</span>
+          </div>
+          <div class="bp-tristate">
+            <div class="bp-state-card state-reply">
+              <div class="bp-state-head">
+                <span class="bp-state-badge reply">直接拟稿 · reply</span>
+                <span class="bp-state-cond">依据充分 · 无需转交</span>
+              </div>
+              <p class="bp-state-desc">输出分身主稿、分段双语与相关参谋视角；支持快捷微调、借角度重写与防串窗安全填入。</p>
+            </div>
+
+            <div class="bp-state-card state-inquiry">
+              <div class="bp-state-head">
+                <span class="bp-state-badge inquiry">先问清楚 · inquiry</span>
+                <span class="bp-state-cond">缺背景 · 无口径 · 需转交</span>
+              </div>
+              <p class="bp-state-desc">不编造回复，改出问询卡（1–2 个具体问题或转交建议）；支持行内补背景重跑、已转交或直接拟一版。</p>
+            </div>
+
+            <div class="bp-state-card state-silent">
+              <div class="bp-state-head">
+                <span class="bp-state-badge silent">保持安静 · silent</span>
+                <span class="bp-state-cond">水评 · 寒暄 · 无张力</span>
+              </div>
+              <p class="bp-state-desc">主卡或参谋自动收起不打扰；保留原文标注能力，随时可手动刷新或点名补充视角。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="card opt-card">
+          <div class="bp-card-head">
+            <h3>公开网页 vs 私聊的区别</h3>
+            <a href="#workspace" class="bp-inline-link">管理站点、资料包和更新建议 →</a>
+          </div>
+          <div class="bp-table-wrap">
+            <table class="bp-matrix">
+              <thead>
+                <tr>
+                  <th>运行维度</th>
+                  <th>逛社区和回评论（Alpha）</th>
+                  <th>私聊和客户跟进（Beta）</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th>触发与过滤</th>
+                  <td>点开读图即预热 · 0ms 滤水评 · 按站记忆三档自动策略</td>
+                  <td>不做水评过滤 · 连续来信合并为一轮 · 双轮并行分析</td>
+                </tr>
+                <tr>
+                  <th>上下文与资料</th>
+                  <td>识别博主/路人与回复指向 · 轮播图直传 · 按需挂资料包</td>
+                  <td>完整保留多轮时序 · 统计独立要点数 · 默认自动挂话术/价目</td>
+                </tr>
+                <tr>
+                  <th>参谋与分流</th>
+                  <td>默认展开陪逛席 · 一键借角度重写 · 收藏认知卡</td>
+                  <td>常规寒暄参谋静默 · 商务博弈一键展开 · 缺信息出问询卡</td>
+                </tr>
+                <tr>
+                  <th>填入与回流</th>
+                  <td>点评论「回复」联动焦点 · 「回主帖」一键切回</td>
+                  <td>同会话 <code>threadKey</code> 防串窗 · 观测实发手改回流偏好与提案</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <!-- 3. 功能定位与资产边界 -->
+      <section id="capabilities" class="opt-section" aria-label="功能与资产边界">
+        <div class="section-header">
+          <h2>核心功能与版本定位</h2>
+          <p class="muted-copy">明确各能力当前成熟度与边界，按需启用。</p>
+        </div>
+
+        <div class="cap-grid">
+          <article class="card cap-card">
+            <div class="cap-head">
+              <h3>私聊与客户回复</h3>
+              <span class="stage-badge beta">Beta</span>
+            </div>
+            <p class="cap-desc">面向 IM、邮件、客服消息列表等 1 对 1 私域会话场景，兼顾专业度、响应速度与零误发安全。</p>
+            <ul class="cap-points">
+              <li>保留多轮上下文，自动统计对方最新一轮独立问题与要点数量。</li>
+              <li>按业务自动挂载本地话术库、规则与 PDF 资料实时检索，支持双语对照与分段发送。</li>
+              <li>防串窗安全填入（绝不自动发送）；缺背景或需转交自动出问询卡，手改实发持续回流口径。</li>
+            </ul>
+          </article>
+
+          <article class="card cap-card">
+            <div class="cap-head">
+              <h3>逛社区与回评论</h3>
+              <span class="stage-badge alpha">Alpha</span>
+            </div>
+            <p class="cap-desc">面向小红书等公域内容与评论区（及白名单通用网页），边刷边吸收多元视角并高效输出高质量评论。</p>
+            <ul class="cap-points">
+              <li>DOM 层零成本区分「博主本人 / 路人」与回复指向，点开笔记看图即预热、水评静默过滤。</li>
+              <li>上屏「我的分身」出稿并记住长期说话风格，下屏「陪逛席」按相关性唤起 1–3 位名人视角。</li>
+              <li>支持「借这角度」一键重写、高能评论切口提示与认知卡片收藏。</li>
+            </ul>
+          </article>
+
+          <article class="card cap-card cap-planned">
+            <div class="cap-head">
+              <h3>自动逛网页找线索</h3>
+              <span class="stage-badge planned">暂未开发 · 消费级</span>
+            </div>
+            <p class="cap-desc">面向个人用户的消费级自动巡航能力，支持前台或本机后台运行，依赖 <code>ego-lite</code> 驱动。</p>
+            <ul class="cap-points">
+              <li>以个人视角自动浏览指定社媒内容，筛选高价值讨论并输出观点草稿。</li>
+              <li>沉淀值得跟进的内容与潜在线索，目前处于规划阶段，尚未开发。</li>
+            </ul>
+          </article>
+
+          <article class="card cap-card cap-partner">
+            <div class="cap-head">
+              <h3>企业级线索收集方案</h3>
+              <span class="stage-badge partner">友链 · 付费定制</span>
+            </div>
+            <p class="cap-desc">面向企业与团队的付费定制线索收集服务（<strong>独立友链方案，非 Sidecar 内置功能</strong>）。</p>
+            <ul class="cap-points">
+              <li>适合需要规模化、定制化采集、清洗与分发业务线索的企业团队。</li>
+              <li>与个人版 Sidecar 浏览器副驾完全解耦，如需了解企业定制服务可单独对接联系。</li>
+            </ul>
+          </article>
+        </div>
+
+        <section class="card opt-card">
+          <h2>三层解耦的 <code>local/</code> 自定义架构</h2>
+          <p class="muted-copy">Sidecar 将通用扩展框架与个人资产严格隔离（受 <code>.gitignore</code> 与打包校验保护），所有个人定制沉淀在源码目录 <code>local/</code> 下三层：</p>
+          <div class="layer-grid">
+            <div class="layer-card">
+              <div class="layer-head">
+                <code class="layer-path">local/sites/</code>
+                <span class="tag">可开发</span>
+              </div>
+              <p class="layer-desc">一站点一 JSON，只管网页正文、评论、会话 DOM 抓取与回复框填入；标配公开示例为小红书，个人或内部站点互不污染。</p>
+            </div>
+            <div class="layer-card">
+              <div class="layer-head">
+                <code class="layer-path">local/personas/</code>
+                <span class="tag">可微调</span>
+              </div>
+              <p class="layer-desc">一个文件管一个风格，设置你的说话语气和 5 类其他视角。</p>
+            </div>
+            <div class="layer-card">
+              <div class="layer-head">
+                <code class="layer-path">local/domains/</code>
+                <span class="tag">可迭代</span>
+              </div>
+              <p class="layer-desc">纯业务资料包（话术库、规则文档、PDF 附件、默认关联站点），使用中记住的风格规则与运行数据自动沉淀至各业务的 <code>runtime/</code>。</p>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- 3. 站点与资料管理 -->
+      <section id="workspace" class="opt-section" aria-label="站点与资料管理">
+        <div class="section-header">
+          <h2>站点适配与业务资料挂载</h2>
+          <p class="muted-copy">勾选生效，修改后自动同步到侧栏。</p>
+        </div>
+
+        <section id="setupSitesCard" class="card opt-card hidden">
+          <div class="step-heading">
+            <span class="step-pill optional">本机已发现</span>
+            <h3>本机站点适配（<code>local/sites/</code>）</h3>
+          </div>
+          <p class="muted-copy">独立管理各网站的精准正文、评论与会话填入规则，与业务资料解耦。</p>
+          <div id="setupSitesList" class="env-list"></div>
+        </section>
+
+        <section id="setupDomainsCard" class="card opt-card hidden">
+          <div class="step-heading">
+            <span class="step-pill optional">本机已发现</span>
+            <h3>本机业务资料包（<code>local/domains/</code>）</h3>
+          </div>
+          <p class="muted-copy">每个业务包整合对应话术库、规则与运行数据；进入默认站点自动挂载，其他站点可在侧栏按需勾选。</p>
+          <div id="setupDomainsList" class="env-list"></div>
+        </section>
+
+        <section id="pendingPatchesCard" class="card opt-card hidden">
+          <div class="settings-row">
+            <div class="step-heading">
+              <span class="step-pill">待确认</span>
+              <h3>话术更新建议（<span id="pendingPatchesCount" class="tabular">0</span>）</h3>
+            </div>
+            <span id="pendingPatchesMsg" class="config-msg" role="status"></span>
+          </div>
+          <p class="muted-copy">如果手动修改的内容和旧话术文档不一致，会自动汇总在这里，确认后直接写回文档。</p>
+          <div id="pendingPatchesList" class="env-list"></div>
+        </section>
+
+        <section class="card opt-card">
+          <h3>通用网页白名单</h3>
+          <p class="muted-copy">已内置默认分身与 5 大特质分类名人陪逛视角，勾选常用站点或添加域名即可划词/读正文。</p>
+          <div id="setupSitesGrid" class="site-chip-grid"></div>
+          <div class="revision-form setup-site-add">
+            <input type="text" id="setupSiteInput" class="revision-input" placeholder="添加域名，如 zhihu.com" aria-label="添加白名单域名" />
+            <button type="button" id="setupSiteAddBtn" class="btn-pill revision-submit">添加</button>
+          </div>
+
+          <details id="setupCustomSiteDetails" class="setup-optional-import">
+            <summary>进阶：如何用 Coding Agent 定制个人站点适配</summary>
+            <div class="guide-body">
+              <ol class="guide-steps">
+          <li>打开常用列表和一个详情页，复制提示词给能访问 Sidecar 项目的 Agent。告诉它你还常逛哪些子页面。</li>
+          <li>让 Agent 实测两种动作：停留在卡片上看陪逛反应，进入详情后核对评论或会话对象。</li>
+          <li>连接本机伴侣，在设置页「本机站点适配」勾选站点，刷新目标网页后试一次。</li>
+        </ol>
+              <div class="guide-actions">
+                <button type="button" id="copySetupSitePromptBtn" class="btn-pill btn-primary-xs">复制定制提示词</button>
+                <span id="setupSitePromptMsg" class="config-msg" role="status"></span>
+              </div>
+              <pre id="setupSitePromptPreview" class="prompt-preview mono"></pre>
+            </div>
+          </details>
+
+          <details class="setup-optional-import">
+            <summary>没开本机服务时：手动导入临时资料或风格配置</summary>
+            <div class="import-list">
+              <div class="import-item">
+                <div class="env-meta">
+                  <div class="env-title">话术库（.md / .txt）</div>
+                  <div id="importLibStatus" class="env-desc">未导入</div>
+                </div>
+                <div class="import-btns">
+                  <button type="button" id="importLibBtn" class="btn-chip">导入</button>
+                  <button type="button" id="clearLibBtn" class="btn-chip hidden">清空</button>
+                </div>
+                <input type="file" id="importLibFile" class="hidden" accept=".md,.txt,text/markdown,text/plain" />
+              </div>
+
+              <div class="import-item">
+                <div class="env-meta">
+                  <div class="env-title">背景资料 / 规则（支持多选）</div>
+                  <div id="importDocsStatus" class="env-desc">未导入</div>
+                </div>
+                <div class="import-btns">
+                  <button type="button" id="importDocsBtn" class="btn-chip">导入</button>
+                  <button type="button" id="clearDocsBtn" class="btn-chip hidden">清空</button>
+                </div>
+                <input type="file" id="importDocsFile" class="hidden" multiple accept=".md,.txt,.json,text/markdown,text/plain,application/json" />
+              </div>
+
+              <div class="import-item">
+                <div class="env-meta">
+                  <div class="env-title">人设配置（.json）</div>
+                  <div id="importPersonasStatus" class="env-desc">使用内置人设</div>
+                </div>
+                <div class="import-btns">
+                  <button type="button" id="importPersonasBtn" class="btn-chip">导入</button>
+                  <button type="button" id="exportPersonasBtn" class="btn-chip">导出模板</button>
+                </div>
+                <input type="file" id="importPersonasFile" class="hidden" multiple accept=".json,application/json" />
+              </div>
+            </div>
+          </details>
+          <div id="setupMsg" class="config-msg" role="status"></div>
+        </section>
+      </section>
+
+      <!-- 4. 推理参数与高级设置 -->
+      <section id="settings" class="opt-section" aria-label="推理参数与高级设置">
+        <div class="section-header">
+          <h2>模型与高级设置</h2>
+          <p class="muted-copy">调整本机 Codex、备用 API、自动等待时间和内置视角。</p>
+        </div>
+
+        <div class="settings-two-col">
+          <section class="card opt-card">
+            <div class="settings-row">
+              <div>
+                <h3>本机 Codex 优先</h3>
+                <p id="bridgeStatusText" class="muted-copy">正在检测本机服务…</p>
+              </div>
+            </div>
+            <div class="form-group mt-10">
+              <label for="localModel">本机模型 · 默认 gpt-6.2-sol</label>
+              <input id="localModel" value="gpt-6.2-sol" />
+            </div>
+            <div class="form-group">
+              <label for="reasoning">思考强度 · 默认 low</label>
+              <select id="reasoning">
+                <option selected>low</option>
+                <option>medium</option>
+                <option>high</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="tier">速度 · 默认 ultrafast（超快）</label>
+              <select id="tier">
+                <option value="ultrafast">ultrafast · 超快</option>
+                <option value="priority">priority · 优先</option>
+              </select>
+            </div>
+          </section>
+
+          <section class="card opt-card">
+            <h3>备用 API</h3>
+            <p class="muted-copy">本机服务或 Codex 不可用时，改用这里的 API。</p>
+            <div class="form-group mt-10">
+              <label for="providerSelect">API 服务商</label>
+              <select id="providerSelect">
+                <option value="openai">OpenAI 兼容接口</option>
+                <option value="gemini">Gemini</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="apiKeyInput">API Key</label>
+              <input type="password" autocomplete="off" id="apiKeyInput" />
+            </div>
+            <div id="baseUrlGroup" class="form-group">
+              <label for="baseUrlInput">接口地址</label>
+              <input id="baseUrlInput" placeholder="https://api.openai.com/v1" />
+            </div>
+            <div class="form-group">
+              <label for="modelInput">模型名称</label>
+              <input id="modelInput" placeholder="服务商提供的模型名称" />
+            </div>
+          </section>
+        </div>
+
+        <section class="card opt-card">
+          <div class="opt-form-grid">
+            <div class="form-group">
+              <label for="dwellSecInput">自动分析等待（秒，修改即保存）</label>
+              <div class="delay-row">
+                <div class="preset-group" role="group" aria-label="快捷等待时长">
+                  <button type="button" class="preset-btn" data-delay="0">0s</button>
+                  <button type="button" class="preset-btn" data-delay="1.5">1.5s</button>
+                  <button type="button" class="preset-btn" data-delay="3">3s</button>
+                </div>
+                <input type="number" id="dwellSecInput" class="delay-input" required min="0" max="15" step="0.5" value="3" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="whitelistInput">白名单域名（每行一个）</label>
+              <textarea id="whitelistInput" rows="3"></textarea>
+            </div>
+          </div>
+
+          <details class="advanced-settings">
+            <summary>高级设置：内置人设 JSON 与校准日志</summary>
+            <div class="advanced-body">
+              <div class="form-group">
+                <label for="personasJsonInput">人设配置（JSON，与 config/personas/*.json 同构）</label>
+                <textarea id="personasJsonInput" rows="10" class="mono"></textarea>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="exportCalibBtn" class="btn-pill">导出校准日志 (.md)</button>
+              </div>
+            </div>
+          </details>
+
+          <div class="settings-footer">
+            <button type="button" id="saveConfigBtn" class="btn-pill btn-primary-xs">保存所有设置</button>
+            <div id="configMsg" class="config-msg" role="status"></div>
+          </div>
+        </section>
+      </section>
+
+      <!-- 5. 拟回复历史（注意力历史 / AI 调用历史） -->
+      <section id="history" class="opt-section" aria-label="拟回复历史与注意力回顾">
+        <div class="section-header">
+          <h2>历史记录</h2>
+          <p class="muted-copy">回顾历次 AI 调用捕捉到的注意力关键词、情绪判断、拟稿内容与耗时用量。</p>
+        </div>
+
+        <section class="card opt-card">
+          <div class="history-head">
+            <div id="historyStatsBar" class="history-stats tabular">连接本机服务后即可查看历史记录…</div>
+            <button type="button" id="refreshHistoryBtn" class="btn-pill">刷新记录</button>
+          </div>
+
+          <div class="history-filters">
+            <input type="search" id="historyQueryInput" class="revision-input" placeholder="搜索原文、译文、拟稿、关键词或报错…" aria-label="搜索调用历史" />
+            <select id="historyModeSelect" aria-label="按任务类型筛选">
+              <option value="">全部类型</option>
+              <option value="reply">拟回复</option>
+              <option value="translate">翻译</option>
+              <option value="perspectives">陪逛视角</option>
+              <option value="lens">只读视角</option>
+            </select>
+            <select id="historyStatusSelect" aria-label="按状态筛选">
+              <option value="">全部状态</option>
+              <option value="succeeded">成功</option>
+              <option value="failed">失败</option>
+              <option value="timeout">超时</option>
+              <option value="started">进行中</option>
+            </select>
+            <select id="historyDomainSelect" aria-label="按领域筛选">
+              <option value="">全部领域</option>
+            </select>
+          </div>
+
+          <div id="historyList" class="history-list"></div>
+          <div id="historyFooter" class="history-footer hidden">
+            <span id="historyCountHint" class="muted-copy tabular"></span>
+            <button type="button" id="loadMoreHistoryBtn" class="btn-pill">加载更多</button>
+          </div>
+        </section>
+      </section>
+
+      <!-- 6. 关于 Sidecar -->
+      <section id="about" class="opt-section" aria-label="关于 Sidecar">
+        <div class="section-header">
+          <h2>关于 Sidecar</h2>
+          <p class="muted-copy">版本信息、开源仓库与本地隔离边界。</p>
+        </div>
+
+        <section class="card opt-card about-card">
+          <div class="about-brand">
+            <img src="icons/sidecar-48.png" alt="Sidecar" class="nav-logo" width="40" height="40" />
+            <div class="about-brand-meta">
+              <div class="about-title-row">
+                <h3>Sidecar</h3>
+                <span id="aboutExtVersion" class="stage-badge beta mono tabular">v0.4</span>
+                <span class="bp-meta-pill">MIT License</span>
+              </div>
+              <p class="muted-copy">浏览器里的沟通助手：通用框架开源，个人站点、风格和业务资料单独放在 <code>local/</code> 里。</p>
+            </div>
+          </div>
+
+          <div class="about-repo-row">
+            <div class="env-meta">
+              <div class="env-title">GitHub 开源仓库</div>
+              <div class="env-desc">
+                <a href="https://github.com/Senmart/sidecar" target="_blank" rel="noopener noreferrer" class="bp-inline-link">https://github.com/Senmart/sidecar</a>
+              </div>
+            </div>
+            <div class="hero-actions">
+              <button type="button" id="copyRepoUrlBtn" class="btn-pill">复制链接</button>
+              <a href="https://github.com/Senmart/sidecar" target="_blank" rel="noopener noreferrer" class="btn-pill btn-primary-xs about-open-link">打开仓库 ↗</a>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>

@@ -8,7 +8,8 @@
 
 | 版本 | 内容 |
 | --- | --- |
-| [v0.4.3](https://github.com/Senmart/sidecar/releases/tag/v0.4.3) | 当前稳定版，紧凑侧栏、双轮会话草稿、微调暂存与网页注意力标注 |
+| [v0.4.4](https://github.com/Senmart/sidecar/releases/tag/v0.4.4) | 当前稳定版，分离站点适配与业务资料，新增拟稿问询、风格反馈与列表陪逛 |
+| [v0.4.3](https://github.com/Senmart/sidecar/releases/tag/v0.4.3) | 紧凑侧栏、双轮会话草稿、微调暂存与网页注意力标注 |
 | [v0.4.2](https://github.com/Senmart/sidecar/releases/tag/v0.4.2) | 同屏辅助表达、5 大特质名人陪逛、小红书零感预热与「加入白名单」定制个人站点引导 |
 | [v0.4.2-alpha.7](https://github.com/Senmart/sidecar/tree/v0.4.2-alpha.7) | 「加入白名单」定制个人站点新手引导、内置提示词打包与小红书标配领域包纳管 |
 | `v0.4.2-alpha.6` | 消息预览区改为 3 行首尾省略 + 悬停无延迟浮层展开 |

@@ -17,6 +17,7 @@ test("remote advisor output and failed attempts survive offline until the compan
     runtime: {
       id: "fixture",
       getURL: file => "chrome-extension://fixture/" + file,
+      onInstalled: {addListener() {}},
       onMessage: {addListener: listener => { onMessage = listener; }}
     },
     sidePanel: {setPanelBehavior: async () => {}},

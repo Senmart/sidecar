@@ -10,14 +10,18 @@
   let chat = null;
   let web = null;
   let chatTimer;
+  let configuredPath;
+  let hoverTimer;
   let retired = false;
   function configureSite() {
     if (!contextActive()) return;
-    chat = globalThis.sidecarSites.conversation(siteAdapters);
+    configuredPath = location.pathname;
     web = globalThis.sidecarSites.web(siteAdapters);
-    isWhitelisted = Boolean(chat) || matchesWhitelist(location.hostname, settings.whitelist);
+    chat = web?.listPage ? null : globalThis.sidecarSites.conversation(siteAdapters);
+    isWhitelisted = Boolean(chat || web?.listPage) || matchesWhitelist(location.hostname, settings.whitelist);
     lastReading = null;
     lastTriggeredEl = null;
+    lastDetailRoot = null;
     seenHashes.clear();
     startObserving();
   }
@@ -117,7 +121,7 @@
       parentText,
       ...extra,
       ...(imageUrls.length ? {imageUrls} : {}),
-      hash: simpleHash(web ? JSON.stringify([site, author, text, parentText, imageUrls]) : `${site}|${author}|${text}`),
+      hash: simpleHash(web ? JSON.stringify([location.pathname, site, extra.focusKind, authorUrl, author, text, parentText, imageUrls, extra.replyTo]) : `${site}|${author}|${text}`),
       timestamp: Date.now()
     };
   }
@@ -238,6 +242,7 @@
     isWhitelisted = false;
     clearAttentionHighlights();
     stopObserving();
+    document.removeEventListener("pointerover", onBrowseHover);
     document.removeEventListener("mouseup", onMouseUp);
     document.removeEventListener("click", onDocumentClick, true);
   }
@@ -279,6 +284,12 @@
     return targets;
   }
 
+  function syncRoute() {
+    if (configuredPath === location.pathname) return false;
+    configureSite();
+    return true;
+  }
+
   function observeElements() {
     if (!isWhitelisted || !contextActive()) return;
     const site = detectSite();
@@ -290,7 +301,7 @@
     }
     if (web?.hasDetailScope?.()) {
       if (scope !== document && scope !== lastDetailRoot) {
-        const postPayload = web.extractMainPost(cleanText);
+        const postPayload = extractFromElement(scope, site);
         if (postPayload?.text) {
           lastDetailRoot = scope;
           lastTriggeredEl = scope;
@@ -300,7 +311,7 @@
             title: cleanText(document.title, 120),
             ...postPayload,
             author: postPayload.author || "未知作者",
-            hash: simpleHash(JSON.stringify([site, postPayload.author || "", postPayload.text, postPayload.parentText || "", postPayload.imageUrls || []])),
+            hash: postPayload.hash,
             timestamp: Date.now()
           };
           if (!seenHashes.has(fullPayload.hash)) sendContext(fullPayload, "detail-open");
@@ -340,6 +351,11 @@
                     }
                     return;
                   }
+                  if (payload.browseLabel) {
+                    const y = Math.round(innerHeight * 0.35);
+                    const focal = document.elementFromPoint(innerWidth / 2, y);
+                    if (!el.contains(focal) || el.matches(":hover")) return;
+                  }
                   if (!seenHashes.has(payload.hash)) {
                     lastTriggeredEl = el;
                     sendContext(payload, "auto");
@@ -369,6 +385,7 @@
   }
 
   function stopDwell() {
+    clearTimeout(hoverTimer);
     observer?.disconnect();
     observer = null;
     dwellTimers.forEach((t) => clearTimeout(t));
@@ -392,7 +409,7 @@
     if (!isWhitelisted) return;
     if (chat) {
       const scan = () => {
-        if (chatTimer) return;
+        if (syncRoute() || chatTimer) return;
         chatTimer = setTimeout(() => {
           chatTimer = null;
           if (!contextActive()) return;
@@ -406,9 +423,26 @@
       return;
     }
     observeElements();
-    mutationObserver = new MutationObserver(() => observeElements());
+    mutationObserver = new MutationObserver(() => { if (!syncRoute()) observeElements(); });
     mutationObserver.observe(document.body, {childList:true, subtree:true});
   }
+
+  function onBrowseHover(event) {
+    if (!isWhitelisted || !web?.browseSelector || !contextActive()) return;
+    const el = event.target.closest?.(web.browseSelector);
+    if (el && el.contains(event.relatedTarget)) return;
+    clearTimeout(hoverTimer);
+    if (!el || web.hasDetailScope()) return;
+    hoverTimer = setTimeout(() => {
+      if (!contextActive() || !el.matches(":hover") || !el.isConnected || web?.hasDetailScope()) return;
+      const payload = extractFromElement(el, detectSite());
+      if (payload?.browseLabel) {
+        lastTriggeredEl = el;
+        sendContext(payload, "browse-dwell");
+      }
+    }, savedDelay ?? settings.dwellMs ?? 3000);
+  }
+  document.addEventListener("pointerover", onBrowseHover);
 
   function onMouseUp() {
     if (!isWhitelisted || !contextActive() || chat) return;
@@ -549,7 +583,7 @@
   function fillReplyBox(text, context) {
     const sameChatThread = Boolean(chat && context?.threadKey && lastReading?.threadKey === context.threadKey);
     if (!sameChatThread && context?.hash && lastReading?.hash !== context.hash) return {ok:false, reason:"页面内容已变化，请重新读取。"};
-    const target = chat ? chat.replyInput(context) : {input:findReplyInput()};
+    const target = chat ? chat.replyInput(context) : (web?.replyInput?.(lastReading) || {input:findReplyInput()});
     if (target.reason) return {ok:false, reason:target.reason};
     const input = target.input;
     if (!input) {
@@ -578,6 +612,7 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (configuredPath !== undefined) syncRoute();
     if (msg.type === "GET_PAGE_STATUS") {
       sendResponse({ hostname: location.hostname, origin: location.origin, url: location.href, isWhitelisted,
         site: chat?.label || web?.label || detectSite(),
@@ -597,7 +632,7 @@
     }
     if (msg.type === "FOCUS_MAIN_POST") {
       if (!isWhitelisted || !web) { sendResponse({ok:false}); return false; }
-      const payload = web.extractMainPost(cleanText);
+      const payload = web.hasDetailScope() && extractFromElement(web.scope(), detectSite());
       if (payload) {
         lastTriggeredEl = web.scope();
         lastReading = payload;

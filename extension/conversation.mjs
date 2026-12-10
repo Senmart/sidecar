@@ -32,6 +32,7 @@ export function emailHistory(pageRows, apiRows) {
 
 export function pageHistory(ctx) {
   if (ctx.messages) return ctx.messages;
+  if (ctx.browseLabel) return [{role:"customer", text:`[陪逛 · ${ctx.browseLabel}] ${ctx.author && ctx.author !== "未知作者" ? "@" + ctx.author + " " : ""}${ctx.text}`}];
   if (ctx.focusKind === "comment") {
     const rows = [];
     if (ctx.parentText) {

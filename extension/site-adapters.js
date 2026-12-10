@@ -38,7 +38,8 @@ globalThis.sidecarSites = (() => {
     const views = config.capture.views.filter(rule =>
       typeof rule?.pathPrefix === "string" && /^\/[^/]+\/$/.test(rule.pathPrefix) &&
       typeof rule.adapter === "string" && typeof rule.idAttribute === "string" &&
-      [rule.rows, rule.body, rule.outgoing, rule.composer].every(validSelector) &&
+      [rule.rows, rule.body, rule.outgoing].every(validSelector) &&
+      (rule.readOnly === true || validSelector(rule.composer)) &&
       [rule.translation, rule.excludeAncestor, rule.omit].every(selector => selector === undefined || validSelector(selector)) &&
       (!rule.translationAfterBody || rule.translation)
     );
@@ -71,7 +72,7 @@ globalThis.sidecarSites = (() => {
           });
           if (translated.every(Boolean)) zh = translated.join("\n\n");
         } else {
-          zh = queryAll(row, rule.translation)[0]?.innerText.trim() || "";
+          zh = queryAll(row, rule.translation).map(node => node.innerText.trim()).filter(Boolean).join("\n\n");
         }
         const role = row.matches(rule.outgoing) ? "staff" : "customer";
         return [{id:row.getAttribute(rule.idAttribute),role,text,zh}];
@@ -93,6 +94,7 @@ globalThis.sidecarSites = (() => {
         ? current.threadKey === context.threadKey
         : current.hash === context?.hash;
       if (!sameThread) return {reason:"会话已切换，请重新核对。"};
+      if (view()?.readOnly) return {reason:"此会话仅支持伴读。"};
       const inputs = queryAll(document, view()?.composer).filter(element =>
         visible(element) && !element.disabled && !element.readOnly
       );
@@ -109,7 +111,9 @@ globalThis.sidecarSites = (() => {
   }
 
   function web(configs) {
-    const config = match(configs, "web");
+    const chatSite = match(configs, "chat");
+    const listPage = chatSite?.capture.browsePaths?.includes(location.pathname.replace(/\/$/, ""));
+    const config = listPage ? chatSite : match(configs, "web");
     if (!Array.isArray(config?.capture.blocks)) return null;
     const rules = config.capture.blocks.filter(rule => validSelector(rule?.target));
     if (!rules.length) return null;
@@ -253,7 +257,8 @@ globalThis.sidecarSites = (() => {
         const likeCount = parseLikeCount(element);
         const role = roleOfComment(element, reading.author, reading.authorUrl, postAuthor, postAuthorKey);
         const valueTier = classifyCommentValue(reading.text, role.speakerRole, likeCount);
-        const allComments = commentItems(root, cleanText, postAuthor, postAuthorKey);
+        const group = validSelector(config.capture.commentGroup) && element.closest(config.capture.commentGroup);
+        const allComments = commentItems(group || root, cleanText, postAuthor, postAuthorKey);
         const idx = allComments.findIndex(c => c.el === element);
         const aboveComments = (idx > 0 ? allComments.slice(Math.max(0, idx - 6), idx) : [])
           .filter(c => c.valueTier !== "low")
@@ -270,18 +275,38 @@ globalThis.sidecarSites = (() => {
           aboveComments
         };
       }
-      return {...reading, parentText, imageUrls, focusKind};
+      return {...reading, parentText, imageUrls, focusKind, browseLabel:rule.browseLabel || ""};
     }
 
     const hasDetailScope = () => Boolean(config.capture.scope && firstVisible(document, config.capture.scope));
     const detailOnlyAuto = Boolean(config.capture.detailOnlyAuto);
+    const browseSelector = rules.filter(rule => rule.browseLabel).map(rule => rule.target).join(", ");
     const replyTrigger = validSelector(config.capture.replyTrigger) ? config.capture.replyTrigger : "";
     const extractMainPost = cleanText => {
       const root = scope();
       return root !== document ? extract(root, cleanText) : null;
     };
 
-    return {site, label:config.label, selector, scope, extract, hasDetailScope, detailOnlyAuto, replyTrigger, extractMainPost};
+    function replyInput(context) {
+      const root = scope();
+      if (listPage || root === document) return {reason:"当前是浏览页面，请打开详情后再填入。"};
+      if (config.capture.replyBanner) {
+        const banner = firstVisible(root, config.capture.replyBanner);
+        if (context?.focusKind === "comment") {
+          const name = banner && queryAll(banner, config.capture.replyAuthor)[0]?.innerText.trim();
+          const excerpt = banner && queryAll(banner, config.capture.replyExcerpt)[0]?.innerText.trim();
+          const normalized = value => (value || "").replace(/\s+/g, "");
+          if (!name || !context.author || name.replace(/^回复\s*@?/, "").replace(/[：:]$/, "").trim() !== context.author ||
+              !excerpt || !normalized(context.text).includes(normalized(excerpt))) {
+            return {reason:"请先点击目标评论的回复，再核对填入。"};
+          }
+        } else if (banner) return {reason:"页面正在回复评论，请先退出评论回复再回主帖。"};
+      }
+      const inputs = queryAll(root, config.capture.composer).filter(el =>
+        visible(el) && !el.disabled && !el.readOnly && (el.isContentEditable || el.tagName === "TEXTAREA"));
+      return inputs.length === 1 ? {input:inputs[0]} : {reason:"请先打开当前详情的回复框。"};
+    }
+    return {site, listPage, browseSelector, replyInput:listPage || config.capture.composer ? replyInput : null, label:config.label, selector, scope, extract, hasDetailScope, detailOnlyAuto, replyTrigger, extractMainPost};
   }
 
   return {conversation, web};

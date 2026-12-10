@@ -71,6 +71,7 @@ export function buildExpressionPrompt({
   author = '',
   history = '',
   goal = '',
+  background = '',
   contactQuery = '',
   personaId = 'me',
   personas = [],
@@ -79,6 +80,7 @@ export function buildExpressionPrompt({
   const channelProfile = resolveChannel(channel);
   const privateSession = channelProfile.mode === 'private_session';
   const cleanText = privateSession ? String(text ?? '').trim() : tidy(text, 3500);
+  const cleanBackground = typeof background === 'string' ? background.trim() : '';
   if (!cleanText) throw new Error('缺少待处理的输入正文（text）。');
 
   const persona =
@@ -87,7 +89,7 @@ export function buildExpressionPrompt({
     personas[0] || { id: 'me', name: '我', profile: '表达平实克制、有分寸、重事实与信息增量。' };
 
   const mem = memory || loadAllMemory();
-  const queryText = [title, cleanText, history, goal].filter(Boolean).join('\n');
+  const queryText = [title, cleanText, history, goal, cleanBackground].filter(Boolean).join('\n');
 
   const matchedLorebook = matchLorebookEntries(mem.lorebook.entries, {
     text: queryText,
@@ -112,6 +114,8 @@ export function buildExpressionPrompt({
     '你是用户的纯文本表达内核（Sidecar Text Core），严格以第一人称“我”的真实视角和口吻输出，不冒充客服，不编造未提供的事实或承诺。',
     `基础人设（L1）：${persona.name} — ${persona.profile}`,
     ...channelProfile.rules,
+    '若输入包含非空的 background（用户本轮补充背景），须将其作为补充事实、约束或目标纳入判断。',
+    '多诉求处理与漏答检查：先逐条提取对方全部显性与隐性独立诉求（即使乱序或分散）；再按「前置依赖关系 → 决策与紧急优先级 → 自然阅读顺序」重排回复结构，不机械照抄乱序顺序；输出 reply 前逐项核对提取出的诉求，确保无漏答。',
     '参考 writingFeedback 中适用的表达意见，优先参考修订后已采用的措辞。',
     antiPatterns.length ? `禁用 AI 套话与油腻表达：${antiPatterns.join('、')}。` : '',
     '只输出严格 JSON 对象，不要包含 Markdown 代码块围栏。字段结构为：{"thought":"第一人称内心判断与权衡","action":"互动动作建议","willReply":true,"reply":"最终纯文本正文","forcedReply":"仅当 willReply 为 false 时提供的一句备选回复，否则留空"}。'
@@ -123,6 +127,7 @@ export function buildExpressionPrompt({
     channel: channelProfile.id,
     mode: channelProfile.mode,
     goal: tidy(goal, 300),
+    ...(cleanBackground ? { background: cleanBackground } : {}),
     input: {
       title: tidy(title, 200),
       author: tidy(author, 100),
@@ -174,6 +179,7 @@ export async function generateExpression({
   author = '',
   history = '',
   goal = '',
+  background = '',
   contactQuery = '',
   personaId = 'me',
   personas = [],
@@ -190,6 +196,7 @@ export async function generateExpression({
     author,
     history,
     goal,
+    background,
     contactQuery,
     personaId,
     personas,
