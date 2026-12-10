@@ -8,5 +8,5 @@
 - 业务包内部结构：
   1. `domain.json`：声明业务名称、`replyLibrary`、`rulesFile`、`links`、`scenes`、`quickRevisions`，以及松耦合的 `defaultOrigins`（进入对应站点时自动默认挂载，其他站点也可按需手动勾选）。
   2. 静态参考资料：标准话术库、业务规则与 `assets/` 附件（勾选后参与拟稿检索）。
-  3. `runtime/`：该业务专属的运行迭代数据（如 `style-lessons.md`、`*-models.json` 实时价目表、话术过程记录与优化笔记），自动排除在静态参考文件列表外，随业务一起持续迭代。
+  3. `runtime/`：该业务专属的运行迭代数据（如 `domain-prefs.md` 业务口径、`pending-patches.jsonl` 待审修订、话术过程记录与风格规则），自动排除在静态参考文件列表外，随业务一起持续迭代。
 - 站点 DOM 抓取与填入规则已独立迁至 `local/sites/`，不再写入业务资料包。
