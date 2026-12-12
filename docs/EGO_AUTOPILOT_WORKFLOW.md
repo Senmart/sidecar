@@ -1,27 +1,19 @@
-# Sidecar × ego(lite) 核心功能运行规范
+# Sidecar 巡航规则
 
-Sidecar 采用三层解耦架构，各模块互不干扰，仅通过 `config/contracts.json` 定义的标准 JSON 契约对接：
+## 先分清查找、建议和实际互动
 
-1. **核心 Skill（自然表达人设）**：定义于 `config/personas.json` 与 `roleplay` skill，只负责把任意上下文转化为严格第一人称三行反应与推荐回复。
-2. **核心功能（ego-lite 自动找线索）**：独立负责在隔离 Space 中自动搜索、拟人浏览、按目标画像打分筛选，并调用核心 Skill 生成推荐回复，写入 `data/leads.json` 暂存（`pending_review`）。
-3. **可选执行模块（ego-lite 自动触达）**：默认关闭，仅在显式授权时消费 `data/leads.json` 中的推荐回复执行自动回复，不侵入找线索与人设逻辑。
+查找时只读页面，按场景筛选，生成的候选留待审核。默认一次最多采集 20 条，间隔 4–9 秒，默认匹配分数为 75。只采集或没有模型结果时，按本次实际产物报告，不声称已经生成建议。
 
----
+拟稿、评分和候选状态都不能代替本次外部操作授权。执行工具默认只预览计划。确有授权时，核对对象、渠道、内容和范围。普通候选只选已审核记录，只有用户明确纳入高分待审候选时才使用该选项。分数本身不授予权限。
 
-## 模块一：自动找线索（核心功能，默认只看不发）
+## 互动边界
 
-1. 读取 `config/scenarios.json` 的目标画像（默认 `xhs-lead`，可切换 `xhs-partner` / `xhs-dating`）、`config/personas.json` 以及 `data/leads.json` 的 `visitedUrls` 去重表。
-2. 在 ego(lite) 隔离 Space 打开小红书搜索结果页，按 `4–9` 秒随机间隔拟人滚动，单次上限 `20` 条，跳过已访问链接或作者。
-3. 打开笔记提取标题、正文、作者名、作者主页链接与前 10 条评论，按目标画像打分（`>= 75` 命中）并提取结构化字段。
-4. 对命中内容按 `PersonaExpressionSkill` 契约调用核心人设 Skill（取「我」的推荐回复，不冒充他人），拼装为 `LeadRecord` 追加写入 `data/leads.json`（状态 `pending_review`），不执行点赞、评论或私信。
+- 当前巡航执行器支持点赞和评论。每次最多 5 次互动，间隔 6–14 秒，同一作者冷却 30 天。检查已有记录和本批重复作者。禁止外链、微信号或模板化推销语。
+- 遇验证码、安全校验、登录失效、频控或人工接管立即停止。保留已有进度，结果不清先核实，不自动补发。
+- 仅把本机记录当作操作记录。向用户报告送达或收到回应前另查实际证据。
 
-## 模块二：自动触达（可选挂接模块）
+## 开发核对
 
-1. 仅在用户明确启用时运行，读取 `data/leads.json` 中 `status === "approved"`（或本次高分 `>= 80`）的记录，生成 `OutreachTask`。
-2. 打开目标笔记或作者页，按 `6–14` 秒随机间隔执行点赞、评论或私信自动回复，单次任务硬上限 `5` 次互动。
-3. 发送成功后更新 `status = "contacted"` 与 `contactedAt`，同一作者 `30` 天内严禁重复触达。
+从仓库根目录定位。[场景配置](../engine/config/scenarios.json)定义当前目标画像和默认参数。[资料加载](../engine/runner/store.mjs)优先读 `local/personas/`，缺少个人配置时用 `extension/config/personas/`。线索默认存入 `local/data/core/leads.json`，可由 `SIDECAR_LEADS_PATH` 指定。读取地址以加载代码为准。
 
-## 硬性风控停机护栏
-
-- 出现滑块验证码、安全校验、登录失效或频控提示时立刻停止任务，保留已写入的 `data/leads.json` 交回人工接管。
-- 严禁在自动回复中包含外链、微信号或模板化推销语。
+改动[采集](../engine/runner/xhs-lead-finder.mjs)、[候选与执行](../engine/runner/xhs-outreach.mjs)或[交接](../engine/runner/ego-client.mjs)时，使用[本地测试](../engine/runner/test-runner.mjs)核对，避免启动真实浏览器或对外互动。

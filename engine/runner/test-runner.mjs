@@ -63,6 +63,19 @@ test('outreach guardrails enforce cooldown, forbidden reply patterns, and maxAct
   assert.equal(skipped[0].id, '2');
 });
 
+test('a high score alone cannot select a pending reply or mark it as contacted', () => {
+  const pending = {
+    id: 'draft', author: 'Reader', status: 'pending_review', score: 100,
+    recommendedReply: '你是怎么做这次比较的？'
+  };
+  const store = { leads: [pending] };
+  assert.deepEqual(selectOutreachCandidates(store).candidates, []);
+  const preview = selectOutreachCandidates(store, { allowHighScore: true });
+  assert.deepEqual(preview.candidates.map(item => item.id), ['draft']);
+  assert.equal(pending.status, 'pending_review');
+  assert.equal(pending.contactedAt, undefined);
+});
+
 test('core ingest filters WeChat noise and deduplicates clean samples', () => {
   assert.equal(isNoiseMessage('嗯'), true);
   assert.equal(isNoiseMessage('[图片]'), true);
