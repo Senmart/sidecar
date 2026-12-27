@@ -6,7 +6,7 @@
 
 *上半屏「我的分身」拟稿并实时学习你的说话风格，下半屏「同屏陪逛席」看名人视角吐槽与示范回法，一键「借这角度让我说」。*
 
-[![Version](https://img.shields.io/badge/version-0.4.4-007aff?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.4.5--alpha.2-007aff?style=flat-square)](CHANGELOG.md)
 [![Chrome MV3](https://img.shields.io/badge/Chrome-MV3%20Side%20Panel-4285F4?style=flat-square&logo=googlechrome&logoColor=white)](extension/manifest.json)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B%20Zero--Deps-3776AB?style=flat-square&logo=python&logoColor=white)](engine/bridge/server.py)
 [![License: MIT](https://img.shields.io/badge/License-MIT-28cd41?style=flat-square)](LICENSE)
@@ -14,6 +14,10 @@
 [稳定版 v0.4.4](https://github.com/Senmart/sidecar/releases/tag/v0.4.4) · [预发布入口](https://github.com/Senmart/sidecar/releases) · [快速上手](#快速上手) · [核心架构](#核心架构) · [版本历史](docs/history.md) · [变更日志](CHANGELOG.md)
 
 </div>
+
+**开源版止于 [v0.4.5-alpha.2](https://github.com/Senmart/sidecar/releases/tag/v0.4.5-alpha.2)**，采用 [MIT 许可证](LICENSE)。后续版本不再开源。需要稳定版请使用 [v0.4.4](https://github.com/Senmart/sidecar/releases/tag/v0.4.4)。
+
+扩展和本机伴侣请使用本仓库的同一版本。公开版使用独立的 Chrome 扩展 ID，首次加载需重新配置。历史安装包与提交已经脱敏，部分旧版截图使用通用示例。
 
 ---
 

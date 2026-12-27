@@ -8,6 +8,7 @@
 
 | 版本 | 内容 |
 | --- | --- |
+| [v0.4.5-alpha.2](https://github.com/Senmart/sidecar/releases/tag/v0.4.5-alpha.2) | 最后一个开源版本，含业务事实记忆、已有译文复用与历史修订回查 |
 | [v0.4.4](https://github.com/Senmart/sidecar/releases/tag/v0.4.4) | 当前稳定版，分离站点适配与业务资料，新增拟稿问询、风格反馈与列表陪逛 |
 | [v0.4.3](https://github.com/Senmart/sidecar/releases/tag/v0.4.3) | 紧凑侧栏、双轮会话草稿、微调暂存与网页注意力标注 |
 | [v0.4.2](https://github.com/Senmart/sidecar/releases/tag/v0.4.2) | 同屏辅助表达、5 大特质名人陪逛、小红书零感预热与「加入白名单」定制个人站点引导 |

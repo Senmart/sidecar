@@ -1,9 +1,9 @@
-# Sidecar 当前真记忆
+# Sidecar 开源版
 
-> Updated: 2026-12-11 (UTC+8) | Scope: sidecar | Limit: <=50 lines
+> Updated: 2026-12-28 (UTC+8) | Scope: sidecar | Limit: <=50 lines
 
-## 在途推进
-- 当前版本：`v0.4.4`正式版，GitHub Release 附扩展 ZIP。 [发布页](https://github.com/Senmart/sidecar/releases/tag/v0.4.4)
+## 版本与功能
+- 开源源码止于 [v0.4.5-alpha.2](https://github.com/Senmart/sidecar/releases/tag/v0.4.5-alpha.2)。稳定版为 `v0.4.4`，GitHub Release 附扩展 ZIP。 [发布页](https://github.com/Senmart/sidecar/releases/tag/v0.4.4)
 - 设置页提供首次建档、站点与资料管理、历史记录和伴侣重启。拟稿可先问询，陪逛可读取列表卡片和作者简介。
 - 顶层结构：`extension/`（通用 Chrome 扩展）、`engine/`（通用伴侣与引擎）、`local/`（三层自定义：`sites / personas / domains` + `data/core`）、`docs/`。
 - 推理通道采用「本机 `codex exec` 优先 + API Key 自动兜底」双模式；默认本机参数为 `gpt-6.2-sol` / 思考强度 `low` / 服务档位 `ultrafast`（超快）。

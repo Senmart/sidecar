@@ -65,6 +65,7 @@ for path in files:
 with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
     output = Path(tmp) / target.name
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
+        archive.write(root / "LICENSE", "LICENSE")
         for path in files:
             archive.write(path, path.relative_to(source))
     output.replace(target)
