@@ -2,9 +2,9 @@ import {setupGuide, validPersonas} from "./setup.mjs";
 import {loadPageImages} from "./page-images.mjs";
 import {validateBaseUrl} from "./remote-url.mjs";
 import {availableScenes, awaitingReply, sameReading, holdReading, continuedReply, pageHistory, replyParts} from "./conversation.mjs";
-import {attachBackground, beginCardJob, cacheKeyWithBackground, cancelAutoGeneration, isStaleJob, mergeInquiryAnswerIntoBackground, normalizeBackground, normalizeSuggestedRevisions} from "./draft-session.mjs";
+import {attachBackground, beginCardJob, cacheKeyWithBackground, cancelAutoGeneration, formatMemoryReceipt, isStaleJob, mergeInquiryAnswerIntoBackground, needsPageTranslationWait, normalizeBackground, normalizeSuggestedRevisions} from "./draft-session.mjs";
 
-import {pruneResults, readResult, resultKey, writeResult} from "./result-cache.mjs";
+import {pruneResults, readResult, resultKey, resultUrl, writeResult} from "./result-cache.mjs";
 
 import {eventFor, flushEvents, observeOutgoing, queueEvent, threadOf} from "./feedback.mjs";
 import {addRemoteStyleSample, mergeRemoteVoiceRule, readRemoteVoicePrefs} from "./remote-rsi.mjs";
@@ -43,6 +43,121 @@ let summonMenuOpen = false;
 let previousRound = null;
 let nextRoundTimer = null;
 let nextRoundJob = null;
+const PAGE_TRANSLATION_MAX_WAIT_MS = 6000;
+const PAGE_TRANSLATION_POLL_MS = 1200;
+let translationPollTimer = null;
+function clearTranslationPoll() {
+  clearTimeout(translationPollTimer);
+  translationPollTimer = null;
+}
+function latestCustomerRow(messages) {
+  return Array.isArray(messages) ? messages.findLast(row => row.role === "customer") || null : null;
+}
+function freshestIncomingZh(messages) {
+  const target = latestCustomerRow(messages);
+  if (!target) return "";
+  if (target.zh && String(target.zh).trim()) return target.zh;
+  for (const list of [pendingReading?.messages, reading?.messages]) {
+    const match = latestCustomerRow(list);
+    if (match?.zh && match.id === target.id && match.text === target.text) return match.zh;
+  }
+  return "";
+}
+function syncLatestCustomerTranslation(id, text, zh) {
+  if (!zh || !String(zh).trim()) return false;
+  let updated = false;
+  const apply = list => {
+    const row = latestCustomerRow(list);
+    if (row && row.id === id && row.text === text && row.zh !== zh) {
+      row.zh = zh;
+      updated = true;
+    }
+  };
+  apply(reading?.messages);
+  apply(pendingReading?.messages);
+  for (const card of cards.values()) {
+    apply(card.messages);
+    apply(card.reading?.messages);
+    apply(card.deliveryReading?.messages);
+  }
+  return updated;
+}
+function hasPendingTranslationWait() {
+  const cardWaiting = [...cards.values()].some(c => c.waitingTranslation && !c.busy && !c.attempted && !c.result);
+  const nextWaiting = Boolean(nextRoundJob?.waiting && nextRoundJob?.waitingTranslation && !nextRoundJob.running && !nextRoundJob.cancelled);
+  return cardWaiting || nextWaiting;
+}
+function scheduleTranslationPoll() {
+  if (translationPollTimer || !tabId || !/^https?:/.test(pageUrl || "")) return;
+  const waitingTab = tabId;
+  const waitingUrl = pageUrl;
+  translationPollTimer = setTimeout(async () => {
+    translationPollTimer = null;
+    if (waitingTab !== tabId || waitingUrl !== pageUrl || !hasPendingTranslationWait()) return;
+    try {
+      const res = await chrome.tabs.sendMessage(waitingTab, { type: "SCAN_CURRENT_VIEW" });
+      if (waitingTab !== tabId || waitingUrl !== pageUrl) return;
+      if (res?.ok && res.payload) await accept(res.payload);
+    } catch { /* ignore transient disconnect */ }
+    if (waitingTab === tabId && waitingUrl === pageUrl && hasPendingTranslationWait()) {
+      scheduleTranslationPoll();
+    }
+  }, PAGE_TRANSLATION_POLL_MS);
+}
+function activePrimaryDomain(item = null) {
+  const fromItem = item?.domains?.find(d => d && d !== "general");
+  if (fromItem) return fromItem;
+  const firstCard = [...cards.values()][0];
+  const fromCard = firstCard?.domains?.find(d => d && d !== "general");
+  if (fromCard) return fromCard;
+  return activeDomain && activeDomain !== "general" ? activeDomain : "";
+}
+function setBgFactReceipt(text, tone = "") {
+  const el = $("bgFactReceipt");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("hidden", !text);
+  el.classList.toggle("is-ok", tone === "ok");
+  el.classList.toggle("is-err", tone === "err");
+}
+function updateBgFactBar(item = reading) {
+  const bar = $("bgFactBar");
+  if (!bar) return;
+  const hasDomain = Boolean(activePrimaryDomain(item));
+  bar.classList.toggle("hidden", !hasDomain);
+  const saveBtn = $("bgSaveFactBtn");
+  if (saveBtn) {
+    saveBtn.classList.toggle("hidden", !hasDomain || !getBackgroundText());
+  }
+  if (!hasDomain) {
+    if ($("bgRememberFact")) $("bgRememberFact").checked = false;
+    setBgFactReceipt("");
+  }
+}
+async function saveDomainFact(domain, rawText, personaId = "") {
+  const fact = normalizeBackground(rawText);
+  if (!fact) return null;
+  if (!domain || domain === "general") return { status: "no_domain" };
+  try {
+    const res = await bridge("domain-fact", { domain, fact, persona: personaId || "me" });
+    if (res?.prefsVersion) serverPrefsVersion = res.prefsVersion;
+    styleRuleRevision++;
+    return { status: res?.inserted === false ? "exists" : "saved", fact: res?.fact || fact };
+  } catch (err) {
+    return { status: "error", error: err?.message || "保存失败" };
+  }
+}
+async function flushCheckedBgFact() {
+  const toggle = $("bgRememberFact");
+  const text = getBackgroundText();
+  if (!toggle?.checked || !text) return null;
+  const firstCard = [...cards.values()][0];
+  const outcome = await saveDomainFact(activePrimaryDomain(), text, firstCard?.persona?.id);
+  const ok = outcome?.status === "saved" || outcome?.status === "exists";
+  if (ok) toggle.checked = false;
+  setBgFactReceipt(formatMemoryReceipt({ explicit: outcome }), ok ? "ok" : "err");
+  return outcome;
+}
 const BACKGROUND_DRAFTS_KEY = "sidecar-background-drafts";
 const backgroundDrafts = (() => {
   try {
@@ -76,14 +191,23 @@ function syncBackgroundInput(item = reading) {
   const input = $("backgroundInput");
   if (!input) return;
   const scope = backgroundScopeFor(item);
-  if (scope === activeBackgroundScope) return;
-  activeBackgroundScope = scope;
-  input.value = scope ? (backgroundDrafts.get(scope) || "") : "";
+  if (scope !== activeBackgroundScope) {
+    activeBackgroundScope = scope;
+    input.value = scope ? (backgroundDrafts.get(scope) || "") : "";
+    if ($("bgRememberFact")) $("bgRememberFact").checked = false;
+    setBgFactReceipt("");
+  }
+  updateBgFactBar(item);
 }
 function cancelCurrentAutoGeneration() {
   autoCancelledForReading = reading || true;
   clearTimeout(autoTimer);
   autoTimer = null;
+  clearTranslationPoll();
+  for (const card of cards.values()) {
+    card.waitingTranslation = false;
+    card.translationWaitSince = null;
+  }
   cancelAutoGeneration({
     cards: [...cards.values()],
     queue,
@@ -534,7 +658,11 @@ function clearNextRoundState() {
 }
 function reset() {
   clearTimeout(autoTimer);
+  clearTranslationPoll();
   clearNextRoundState();
+  if ($("bgRememberFact")) $("bgRememberFact").checked = false;
+  setBgFactReceipt("");
+  updateBgFactBar(null);
   autoCancelledForReading = null;
   previousRound = null;
   context = reading = pendingReading = null;
@@ -695,14 +823,18 @@ async function generate(payload, config, images = [], signal = null) {
   const domainIds = Array.isArray(payload.domains) && payload.domains.length
     ? payload.domains
     : (payload.domain && payload.domain !== "general" ? [payload.domain] : []);
-  if (domainIds.length) {
+  if (domainIds.length && !(payload.privateChat && payload.task === "perspectives")) {
     const original = payload.messages?.findLast(m=>m.role === "customer")?.text || "";
     const query = [...new Set([original, payload.incomingZh].filter(Boolean))].join("\n");
-    payload.domainReference = await bridge("reference", {
+    const context = await bridge("reference", {
+      withRules:true, revision:payload.revision,
       domains: domainIds,
       filesByDomain: payload.domainFilesByDomain || {[domainIds[0]]: payload.domainFiles || []},
-      query,
+      query:[query, payload.background, payload.revision].filter(Boolean).join("\n"),
     }, 120000, signal);
+    payload.domainReference = context.domainReference ?? context;
+    if (context.confirmedRules) payload.confirmedRules = context.confirmedRules;
+    if (context.recall) payload.recall = true;
   }
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   const res = await chrome.runtime.sendMessage({type:"REMOTE_ANALYZE", payload:{conversation:payload, images,
@@ -710,6 +842,7 @@ async function generate(payload, config, images = [], signal = null) {
     .finally(() => { flushEvents(bridge).catch(()=>{}); });
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   if (!res?.ok) throw new Error(res?.error || "远端生成失败。");
+  if (payload.recall) Object.assign(res.data, {styleLesson:"", lessonRoute:"ephemeral", patchTarget:""});
   return res.data;
 }
 let fullContextText = "";
@@ -844,9 +977,16 @@ function effectiveDomains(slot, persona, scene) {
   const defaultsForCard = [scene?.domain, ...(Array.isArray(persona?.domains) ? persona.domains : [])];
   return [...new Set(defaultsForCard.filter(id => id && valid.has(id)))];
 }
-function cardKey(slot, item, scene, persona, messages, cardDomains = []) {
+function cardKey(slot, item, scene, persona, messages, cardDomains = [], legacy = false) {
   if (!item?.ready || !messages.some(m => m.role === "customer")) return "";
-  return JSON.stringify([slot.id, item.url, item.context.hash, scene, persona, cardDomains, styleRuleRevision, serverPrefsVersion, setup.revision, settings.localModel,
+  const ctx = item.context;
+  const page = legacy ? item.url : resultUrl(ctx.url || item.url);
+  let focus = ctx.hash;
+  if (!legacy && ctx.focusKind && ctx.authorUrl) {
+    focus = [ctx.site, ctx.focusKind, resultUrl(ctx.authorUrl), ctx.author, ctx.text,
+      ctx.parentText, ctx.imageUrls || [], ctx.replyTo];
+  }
+  return JSON.stringify([slot.id, page, focus, scene, persona, cardDomains, styleRuleRevision, serverPrefsVersion, setup.revision, settings.localModel,
     settings.reasoning, settings.tier, settings.fallbackProvider, settings.remoteModel, settings.baseUrl, messageKey(messages)]);
 }
 function activePerspectives(enabled = personas.filter(p => p.enabled !== false)) {
@@ -877,7 +1017,7 @@ function syncCards(manualAnalyze = false) {
     const old = cards.get(slot.id);
     if (old && old.scene.id === scene.id && old.persona.id === persona.id && old.reading === item && old.key === key &&
         JSON.stringify(old.domains || []) === JSON.stringify(cardDomains)) continue;
-    const active = activeJobs.get(key);
+    const active = activeJobs.get(cacheKeyWithBackground(key, getBackgroundText()));
     if (active) {
       active.key = key;
       active.reading = item;
@@ -967,8 +1107,14 @@ function syncCards(manualAnalyze = false) {
 }
 async function restoreResult(card,manualAnalyze) {
   try {
-    card.cacheKey = await resultKey(card.key);
-    const result = await readResult(chrome.storage.local,card.cacheKey);
+    const background = getBackgroundText();
+    const legacyKey = cardKey(card.slot, card.reading, card.scene, card.persona, card.messages, card.domains, true);
+    let result;
+    for (const base of new Set([card.key, legacyKey])) {
+      card.cacheKey = await resultKey(cacheKeyWithBackground(base, background));
+      result = await readResult(chrome.storage.local, card.cacheKey);
+      if (result) break;
+    }
     if (!isCurrent(card) || !result) return;
     card.result = result;
     card.restored = true;
@@ -1006,28 +1152,57 @@ function scheduleAI() {
   clearTimeout(autoTimer);
   const now = Date.now();
   let nextTick = Infinity;
+  let needPoll = false;
   for (const card of cards.values()) {
     if (!shouldAutoTrigger(card) || loadingContext || pendingReading ||
         !awaitingReply(card.context?.threadKey,card.messages) || !card.key || card.loadingCache || card.busy || card.attempted || card.result) {
+      card.waitingTranslation = false;
+      card.translationWaitSince = null;
       if (card.autoAt != null) {
         card.autoAt = null;
         if (!card.busy && !card.attempted && !card.result) card.status.textContent = "待分析";
       }
       continue;
     }
+    const latest = latestCustomerRow(card.messages);
+    const zh = freshestIncomingZh(card.messages);
+    if (zh && latest && !latest.zh) latest.zh = zh;
     const src = card.context?.triggerSource;
     const wait = (src === "detail-open" || src === "reply-click" || src === "selection") ? 0 : dwellMs;
     card.autoAt ??= now + wait;
+    card.translationWaitSince ??= now;
+    const waitedMs = now - card.translationWaitSince;
+    const waitForZh = needsPageTranslationWait({
+      automatic: true,
+      isChat: isChatSite,
+      hasThread: Boolean(card.context?.threadKey),
+      text: latest?.text || "",
+      zh,
+      waitedMs,
+      maxWaitMs: PAGE_TRANSLATION_MAX_WAIT_MS
+    });
     const remaining = card.autoAt - now;
     if (remaining <= 0) {
+      if (waitForZh) {
+        card.waitingTranslation = true;
+        needPoll = true;
+        card.status.textContent = "等页面译文…";
+        nextTick = Math.min(nextTick, Math.max(200, PAGE_TRANSLATION_MAX_WAIT_MS - waitedMs));
+        continue;
+      }
+      card.waitingTranslation = false;
+      card.translationWaitSince = null;
       card.autoAt = null;
       enqueue(card,"","",true);
     } else {
+      card.waitingTranslation = waitForZh;
+      if (waitForZh) needPoll = true;
       const seconds = Math.ceil(remaining / 1000);
       card.status.textContent = seconds + "s 后分析";
       nextTick = Math.min(nextTick, remaining - (seconds - 1) * 1000);
     }
   }
+  if (needPoll) scheduleTranslationPoll();
   if (Number.isFinite(nextTick)) autoTimer = setTimeout(scheduleAI,nextTick);
 }
 function dropQueuedAutoJobs() {
@@ -1056,6 +1231,8 @@ function enqueue(card, previous, revision, automatic = false, change = null, opt
   if (!isCurrent(card) || card.busy || !card.key) return;
   if (!automatic) dropQueuedAutoJobs();
   card.autoAt = null;
+  card.waitingTranslation = false;
+  card.translationWaitSince = null;
   card.busy = true;
   const forceReply = Boolean(options?.forceReply);
   card.status.textContent = revision ? "等待修订…" : (forceReply ? "按补充信息拟稿…" : "等待分析…");
@@ -1066,6 +1243,7 @@ function enqueue(card, previous, revision, automatic = false, change = null, opt
     key, previous, revision, automatic, background, forceReply, change,
     providerSettings:{...settings}, siteAutoMode:currentSiteAutoMode()
   });
+  if (options?.explicitFact) job.explicitFact = options.explicitFact;
   activeJobs.set(key,card);
   queue.push(job);
   updateBgJobs(); updateControls(); drain();
@@ -1101,7 +1279,7 @@ function displayReading(item, manualAnalyze = false) {
   reset();
   context = item.context;
   reading = item;
-  showReading(item); syncCards(manualAnalyze); banner(""); scheduleAI();
+  showReading(item); syncCards(manualAnalyze); updateBgFactBar(item); banner(""); scheduleAI();
 }
 
 function renderNextRoundBar() {
@@ -1124,7 +1302,10 @@ function renderNextRoundBar() {
     const retryBtn = action("重试", () => startNextRoundAnalysis(pendingReading || nextRoundJob.item), "btn-chip btn-primary-xs");
     bar.replaceChildren(left, retryBtn);
   } else if (nextRoundJob.waiting) {
-    left.append(node("span", `收到${nextRoundJob.count > 1 ? ` ${nextRoundJob.count} 条` : ""}新消息，即将开始新一轮分析…`, "next-round-text"));
+    const waitText = nextRoundJob.waitingTranslation
+      ? `收到${nextRoundJob.count > 1 ? ` ${nextRoundJob.count} 条` : ""}新消息，等页面译文…`
+      : `收到${nextRoundJob.count > 1 ? ` ${nextRoundJob.count} 条` : ""}新消息，即将开始新一轮分析…`;
+    left.append(node("span", waitText, "next-round-text"));
     const nowBtn = action("立即分析", () => startNextRoundAnalysis(pendingReading || nextRoundJob.item), "btn-chip btn-primary-xs");
     bar.replaceChildren(left, nowBtn);
   } else {
@@ -1283,10 +1464,11 @@ async function startNextRoundAnalysis(targetItem, automatic = false) {
         scene: scene.id,
         thread: threadOf({context: targetItem.context, reading: targetItem}),
         contactName: targetItem.contactName || "",
-        incomingZh: history.findLast(row => row.role === "customer")?.zh || ""
+        incomingZh: freshestIncomingZh(history)
       }, background);
       if (Array.isArray(mainCard.perspectives) && mainCard.perspectives.length) {
         payload.perspectives = mainCard.perspectives;
+        if (Array.isArray(targetItem.context?.messages)) payload.privateChat = true;
       }
       payload.domainFiles = setup.files(primaryDomain);
       payload.domainFilesByDomain = Object.fromEntries(cardDomains.map(d => [d, setup.files(d)]));
@@ -1375,6 +1557,21 @@ async function startNextRoundAnalysis(targetItem, automatic = false) {
 }
 
 function stageReading(item) {
+  const prevPending = pendingReading;
+  const incomingLatest = latestCustomerRow(item.messages);
+  if (nextRoundJob?.waiting && prevPending && sameReading(prevPending, item)) {
+    pendingReading = item;
+    nextRoundJob.item = item;
+    if (incomingLatest?.zh) {
+      syncLatestCustomerTranslation(incomingLatest.id, incomingLatest.text, incomingLatest.zh);
+    }
+    if (nextRoundJob.waitingTranslation && freshestIncomingZh(item.messages)) {
+      nextRoundJob.waitingTranslation = false;
+      startNextRoundAnalysis(item, true);
+      return;
+    }
+    if (nextRoundTimer) return;
+  }
   const old = reading.messages;
   const known = new Set(old.filter(m=>m.role === "customer").map(m=>m.id));
   const added = item.messages.filter(m=>m.role === "customer" && !known.has(m.id)).length;
@@ -1392,15 +1589,36 @@ function stageReading(item) {
     } else if (autoAllowed) {
       clearTimeout(nextRoundTimer);
       const batchWait = Math.max(dwellMs, 1200);
-      nextRoundJob = { id: crypto.randomUUID(), threadKey: item.context?.threadKey || "", item, count: added, started: performance.now(), running: false, waiting: true, error: "", automatic: true, cancelled: false };
+      const stagedJob = { id: crypto.randomUUID(), threadKey: item.context?.threadKey || "", item, count: added, started: performance.now(), translationWaitSince: Date.now(), waitingTranslation: false, running: false, waiting: true, error: "", automatic: true, cancelled: false };
+      nextRoundJob = stagedJob;
       banner("");
       renderNextRoundBar();
-      nextRoundTimer = setTimeout(() => {
+      const triggerStaged = () => {
         nextRoundTimer = null;
-        if (pendingReading && pendingReading.messages.at(-1)?.role === "customer" && !(document.activeElement && document.activeElement === $("backgroundInput"))) {
-          startNextRoundAnalysis(pendingReading, true);
+        if (nextRoundJob !== stagedJob || stagedJob.cancelled || !pendingReading) return;
+        if (pendingReading.messages.at(-1)?.role !== "customer" || (document.activeElement && document.activeElement === $("backgroundInput"))) return;
+        const latestPending = latestCustomerRow(pendingReading.messages);
+        const zh = freshestIncomingZh(pendingReading.messages);
+        const waitedMs = Date.now() - stagedJob.translationWaitSince;
+        if (needsPageTranslationWait({
+          automatic: true,
+          isChat: isChatSite,
+          hasThread: Boolean(pendingReading.context?.threadKey),
+          text: latestPending?.text || "",
+          zh,
+          waitedMs,
+          maxWaitMs: PAGE_TRANSLATION_MAX_WAIT_MS
+        })) {
+          stagedJob.waitingTranslation = true;
+          renderNextRoundBar();
+          scheduleTranslationPoll();
+          nextRoundTimer = setTimeout(triggerStaged, Math.max(200, PAGE_TRANSLATION_MAX_WAIT_MS - waitedMs));
+          return;
         }
-      }, batchWait);
+        stagedJob.waitingTranslation = false;
+        startNextRoundAnalysis(pendingReading, true);
+      };
+      nextRoundTimer = setTimeout(triggerStaged, batchWait);
     } else {
       nextRoundJob = { id: crypto.randomUUID(), threadKey: item.context?.threadKey || "", item, count: added, started: performance.now(), running: false, waiting: false, error: "", automatic: false, cancelled: false };
       banner("");
@@ -1440,10 +1658,18 @@ async function accept(ctx, force = false) {
       context.triggerSource = ctx.triggerSource;
       scheduleAI();
     }
-    const latest = ctx.messages?.findLast(row=>row.role === "customer");
-    const row = reading?.messages.findLast(m=>m.role === "customer");
-    if (row && latest?.zh && row.id === latest.id && row.text === latest.text) {
-      row.zh = latest.zh; showReading(reading);
+    const latest = latestCustomerRow(ctx.messages);
+    if (latest?.zh && syncLatestCustomerTranslation(latest.id, latest.text, latest.zh)) {
+      if (reading) showReading(reading);
+      if (nextRoundJob?.waiting && nextRoundJob.waitingTranslation && pendingReading) {
+        const pendingLatest = latestCustomerRow(pendingReading.messages);
+        if (pendingLatest && pendingLatest.id === latest.id && pendingLatest.text === latest.text) {
+          nextRoundJob.waitingTranslation = false;
+          startNextRoundAnalysis(pendingReading, true);
+          return;
+        }
+      }
+      scheduleAI();
     }
     return;
   }
@@ -1457,7 +1683,7 @@ async function accept(ctx, force = false) {
   const item = {context:ctx,url:pageUrl,sceneId:currentScene().id,messages:page,source:"网页",ready:false};
   if (!keepView) {
     reading = item;
-    showReading(item); syncCards(); banner("");
+    showReading(item); syncCards(); updateBgFactBar(item); banner("");
   }
   updateControls(); scheduleAI();
   const latest = item.messages.findLast(row=>row.role === "customer");
@@ -1502,8 +1728,7 @@ async function accept(ctx, force = false) {
     reading.context = ctx;
     pendingReading = null;
     for (const card of cards.values()) card.context = ctx;
-    const incoming = reading.messages.findLast(m=>m.role === "customer");
-    if (incoming && latest?.zh) incoming.zh = latest.zh;
+    if (latest?.zh) syncLatestCustomerTranslation(latest.id, latest.text, latest.zh);
     showReading(reading); banner(""); updateControls(); scheduleAI();
   } else if (keepView && holdReading(reading,cards.values(),pendingReading)) {
     stageReading(item);
@@ -1606,10 +1831,11 @@ async function analyze(job) {
       domains:cardDomains,
       scene:item.scene.id, thread:threadOf(item), previous, revision, previousTarget:pending.map(p=>p.target).join("\n\n"),
       previousLanguage:revision ? item.result?.languageZh || "" : "", contactName:item.contactName || "",
-      incomingZh:history.findLast(row=>row.role === "customer")?.zh || "",
+      incomingZh:freshestIncomingZh(history),
       ...(forceReply ? {forceReply:true} : {})}, background);
     if (Array.isArray(item.perspectives) && item.perspectives.length) {
       payload.perspectives = item.perspectives;
+      if (Array.isArray(item.context?.messages)) payload.privateChat = true;
     }
     if (!item.context?.messages && (item.context?.threadComments?.length || item.context?.aboveComments?.length || item.context?.postAuthor)) {
       payload.pageContext = {
@@ -1676,11 +1902,12 @@ async function analyze(job) {
     const timingStored = await saveGeneration(generation);
     if (isStaleJob(job)) return;
     let historyPending = false;
+    let syncMeta = null;
     if (change) {
       const revEvent = eventFor(item,"revision_completed",result);
       await queueEvent(revEvent);
       try {
-        const syncMeta = await flushEvents(bridge);
+        syncMeta = await flushEvents(bridge);
         if (syncMeta?.prefsVersion) serverPrefsVersion = syncMeta.prefsVersion;
       } catch {
         historyPending = true;
@@ -1698,18 +1925,17 @@ async function analyze(job) {
       item.reading.translation = result.incomingZh;
       if (isCurrent(item)) showReading(item.reading);
     }
-    const routeStatus = route === "voice"
-      ? "草稿已更新 · 已记住你的语气，下句生效"
-      : route === "domain_rule"
-        ? "草稿已更新 · 已记住业务规则，下句生效"
-        : route === "source_patch"
-          ? "草稿已更新 · 已生成话术更新建议"
-          : "草稿已更新 · 风格已记住，下句生效";
-    item.status.textContent = historyPending
-      ? "草稿已更新，修改记录待同步。"
-      : learnedStyle
-        ? routeStatus
-        : revision ? "草稿已更新" : "";
+    const receipt = formatMemoryReceipt({
+      explicit: job.explicitFact,
+      savedMemory: syncMeta?.savedMemory || null,
+      consolidationQueued: Boolean(syncMeta?.consolidationQueued),
+      historyPending,
+      fallbackRoute: route,
+      fallbackLearned: learnedStyle
+    });
+    item.status.textContent = revision
+      ? (receipt ? `草稿已更新 · ${receipt}` : "草稿已更新")
+      : receipt;
     if (!timingStored) item.status.textContent = "草稿已生成，耗时记录保存失败";
     render(item,result);
     try { await writeResult(chrome.storage.local,item.cacheKey,result); }
@@ -1723,9 +1949,11 @@ async function analyze(job) {
       flushEvents(bridge).catch(()=>{});
     }
     if (isCurrent(item)) {
-      item.status.textContent = err.message;
+      const factReceipt = job.explicitFact ? formatMemoryReceipt({ explicit: job.explicitFact }) : "";
+      const errText = factReceipt ? `${err.message}（${factReceipt}）` : err.message;
+      item.status.textContent = errText;
       if (revision && item.revisionNotice) {
-        item.revisionNotice.textContent = err.message;
+        item.revisionNotice.textContent = errText;
         item.revisionNotice.classList.remove("hidden");
       }
     }
@@ -1874,12 +2102,51 @@ function renderSummonPopover(item, r, pList) {
   $("companionDock")?.classList.toggle("summon-open", summonMenuOpen);
   btn.setAttribute("aria-expanded", String(summonMenuOpen));
 }
+// A bare opinion is never a draft, including responses restored from an older cache.
+function chatCompanionAnswer(row, needsConfirmation) {
+  if (typeof row?.roastZh !== "string" || !row.roastZh.trim()) throw new Error("没有收到这位伙伴的看法，请重试。");
+  if (typeof row.wouldReplyTarget !== "string" || typeof row.wouldReplyZh !== "string") {
+    throw new Error("缺少原文或中文，请检查伴侣版本后重试。");
+  }
+  const target = row.wouldReplyTarget.trim();
+  const zh = row.wouldReplyZh.trim();
+  if (Boolean(target) !== Boolean(zh)) throw new Error("原文和中文没配齐，请重试。");
+  if (needsConfirmation && target) throw new Error("这条消息还需核实，先确认主稿里的问题。");
+  return {...row, wouldReplyTarget:target, wouldReplyZh:zh, replyRequested:true};
+}
+function companionIsCurrent(card, result) {
+  return isCurrent(card) && result === card.result && !card.busy &&
+    !loadingContext && (!pendingReading || pendingReading === (card.deliveryReading || card.reading));
+}
+async function copyCompanionReply(item, result, reaction, btn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+    if (!companionIsCurrent(item, result) || tab?.id !== tabId || tab?.url !== pageUrl ||
+        !result.perspectiveReactions?.includes(reaction)) {
+      throw new Error("会话已变化，请先核对最新消息。");
+    }
+    await navigator.clipboard.writeText(reaction.wouldReplyTarget);
+    flashButton(btn, "已复制 ✓");
+  } catch (err) {
+    if (isCurrent(item)) banner("未复制原文。" + err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
 async function summonCompanion(card, persona) {
-  if (!card?.result || !persona?.id) return;
+  if (!card?.result || !persona?.id || !isCurrent(card)) return;
+  const result = card.result;
+  const privateChat = isChatSite;
+  if (privateChat && !companionIsCurrent(card, result)) {
+    banner("会话正在更新，请先核对最新消息。", true);
+    return;
+  }
   card.companionBusyIds ??= new Set();
   if (card.companionBusyIds.has(persona.id)) return;
   card.companionBusyIds.add(persona.id);
-  renderCompanionDock(card, card.result);
+  renderCompanionDock(card, result);
   try {
     const history = card.deliveryReading?.messages || card.messages;
     const payload = {
@@ -1889,6 +2156,12 @@ async function summonCompanion(card, persona) {
       messages: history.map(({zh, ...m}) => m),
       perspectives: [persona]
     };
+    if (privateChat) {
+      payload.privateChat = true;
+      const prior = result.perspectiveReactions?.find(row => row?.id === persona.id);
+      if (prior?.roastZh) payload.priorReactionZh = prior.roastZh;
+      if (normalizeInquiry(result)) payload.needsConfirmation = true;
+    }
     if (!card.context?.messages && (card.context?.threadComments?.length || card.context?.aboveComments?.length || card.context?.postAuthor)) {
       payload.pageContext = {
         focusKind: card.context.focusKind || "",
@@ -1897,22 +2170,24 @@ async function summonCompanion(card, persona) {
       };
     }
     const images = (card.reading?.images ? await card.reading.images.catch(() => []) : []) || [];
+    if (!isCurrent(card) || result !== card.result) return;
     const res = await generate(payload, {...settings}, images);
+    if (!isCurrent(card) || result !== card.result || (privateChat && !companionIsCurrent(card, result))) return;
     const added = Array.isArray(res?.perspectiveReactions) ? res.perspectiveReactions : [];
-    const merged = new Map((card.result.perspectiveReactions || []).map(row => [row.id, row]));
-    for (const row of added) {
-      if (row?.id) merged.set(row.id, row);
-    }
-    card.result.perspectiveReactions = [...merged.values()];
+    const row = added.find(entry => entry?.id === persona.id);
+    if (!row) throw new Error("没收到这位伙伴的回答，请重试。");
+    const merged = new Map((result.perspectiveReactions || []).filter(entry => entry?.id).map(entry => [entry.id, entry]));
+    merged.set(persona.id, privateChat ? chatCompanionAnswer(row, payload.needsConfirmation) : row);
+    result.perspectiveReactions = [...merged.values()];
     if (hostname && settings?.siteCompanionOpen?.[hostname] === false) {
       settings.siteCompanionOpen = { ...(settings.siteCompanionOpen || {}), [hostname]: true };
       await chrome.storage.local.set({settings}).catch(() => {});
     }
-    if (card.cacheKey) {
-      await writeResult(chrome.storage.local, card.cacheKey, card.result).catch(() => {});
+    if (card.cacheKey && isCurrent(card) && result === card.result) {
+      await writeResult(chrome.storage.local, card.cacheKey, result).catch(() => {});
     }
   } catch (err) {
-    if (isCurrent(card)) banner(`补充其他视角失败：${err.message}`, true);
+    if (isCurrent(card) && result === card.result) banner(err.message, true);
   } finally {
     card.companionBusyIds.delete(persona.id);
     if (isCurrent(card)) {
@@ -1993,14 +2268,15 @@ function renderCompanionDock(item, r) {
     dot.style.setProperty("--attn-color", color);
     headLeft.append(dot, node("span", personaTabName(pMeta), "companion-name"));
     if (pMeta?.category) headLeft.append(node("span", pMeta.category, "tag"));
-    const emo = (reaction.emotionZh || "").trim();
+    const emo = !isChatSite && typeof reaction.emotionZh === "string" ? reaction.emotionZh.trim() : "";
     if (emo) {
       const badge = node("span", emo, "emotion-badge");
       badge.style.setProperty("--attn-bg", hexToRgba(color, 0.16));
       badge.style.setProperty("--attn-border", hexToRgba(color, 0.40));
       headLeft.append(badge);
     }
-    const replyText = (reaction.wouldReplyZh || "").trim();
+    const asked = isChatSite && reaction.replyRequested === true;
+    const replyText = (!isChatSite || asked) && typeof reaction.wouldReplyZh === "string" ? reaction.wouldReplyZh.trim() : "";
     const headActions = node("div", "", "companion-head-actions");
     const borrowBtn = action("借这角度", () => {
       if (item.busy) return;
@@ -2022,6 +2298,28 @@ function renderCompanionDock(item, r) {
     head.append(headLeft, headActions);
     card.append(head);
     if (reaction.roastZh) card.append(node("p", reaction.roastZh, "companion-roast"));
+    if (isChatSite) {
+      if (asked && reaction.wouldReplyTarget && replyText) {
+        const box = node("div", "", "companion-reply");
+        box.style.setProperty("--attn-border", hexToRgba(color, 0.72));
+        const bar = node("div", "", "companion-reply-bar");
+        const copy = action("复制原文", () => copyCompanionReply(item, r, reaction, copy), "btn-chip");
+        bar.append(node("span", "换我会这样回", "companion-reply-label"), copy);
+        const original = node("p", reaction.wouldReplyTarget, "companion-original");
+        original.dir = "auto";
+        box.append(bar, original);
+        if (replyText !== reaction.wouldReplyTarget) box.append(node("p", replyText, "companion-meaning"));
+        card.append(box);
+      } else if (!asked) {
+        const guest = pList.find(p => p.id === reaction.id);
+        if (guest) {
+          const ask = action("你会怎么回？", () => summonCompanion(item, guest), "btn-chip companion-ask");
+          ask.disabled = busyIds.includes(guest.id);
+          card.append(ask);
+        }
+      }
+      return card;
+    }
     const companionActions = renderActionChips(reaction.actionsZh);
     if (companionActions) card.append(companionActions);
     if (replyText && replyText !== "我不回。") {
@@ -2149,26 +2447,55 @@ function render(item,r) {
     answerInput.setAttribute("aria-label", "回答问题并补充背景");
     const answerSubmit = node("button", "补充并拟稿", "btn-pill btn-primary-xs revision-submit");
     answerSubmit.type = "submit";
+    const canSaveInquiryFact = Boolean(activePrimaryDomain(item));
+    let inquiryFactCheck = null;
+    const inquiryReceipt = node("div", "", "fact-receipt hidden");
+    inquiryReceipt.setAttribute("role", "status");
     answerForm.onsubmit = async e => {
       e.preventDefault();
       const answerText = answerInput.value.trim();
       if (!answerText || item.busy || answerSubmit.disabled) return;
       answerSubmit.disabled = true;
       forceBtn.disabled = true;
+      const explicitFact = inquiryFactCheck?.checked
+        ? await saveDomainFact(activePrimaryDomain(item), answerText, item.persona?.id)
+        : null;
+      if (explicitFact && (explicitFact.status === "saved" || explicitFact.status === "exists") && inquiryFactCheck) {
+        inquiryFactCheck.checked = false;
+      }
+      if (explicitFact) {
+        const msg = formatMemoryReceipt({ explicit: explicitFact });
+        inquiryReceipt.textContent = msg;
+        inquiryReceipt.classList.remove("hidden");
+        const ok = explicitFact.status === "saved" || explicitFact.status === "exists";
+        inquiryReceipt.classList.toggle("is-ok", ok);
+        inquiryReceipt.classList.toggle("is-err", !ok);
+      }
       const mergedBg = mergeInquiryAnswerIntoBackground(getBackgroundText(), inquiry, answerText);
       const scope = backgroundScopeFor(item.reading);
       activeBackgroundScope = scope;
       setBackgroundDraft(scope, mergedBg);
       if ($("backgroundInput")) $("backgroundInput").value = mergedBg;
+      updateBgFactBar(item);
       const evt = eventFor(item, "inquiry_answered", r, {answerText, inquiry});
       await queueEvent(evt).catch(() => {});
       flushEvents(bridge).then(meta => {
         if (meta?.prefsVersion) serverPrefsVersion = meta.prefsVersion;
+        if (!explicitFact && meta?.consolidationQueued && isCurrent(item) && !item.busy && !item.status.textContent) {
+          item.status.textContent = formatMemoryReceipt({ consolidationQueued: true });
+        }
       }).catch(() => {});
-      enqueue(item, "", "", false, null, {forceReply: true, background: mergedBg});
+      enqueue(item, "", "", false, null, {forceReply: true, background: mergedBg, explicitFact});
     };
     answerForm.append(answerInput, answerSubmit);
     const footerRow = node("div", "", "inquiry-actions");
+    if (canSaveInquiryFact) {
+      const factToggle = node("label", "", "fact-toggle");
+      inquiryFactCheck = document.createElement("input");
+      inquiryFactCheck.type = "checkbox";
+      factToggle.append(inquiryFactCheck, node("span", "记住为业务事实"));
+      footerRow.append(factToggle);
+    }
     const forceBtn = action("直接拟一版", async () => {
       if (item.busy || forceBtn.disabled) return;
       forceBtn.disabled = true;
@@ -2182,7 +2509,7 @@ function render(item,r) {
     }, "btn-chip");
     forceBtn.title = "不用问，直接按现有信息写草稿（以后类似情况也会更少打断你）";
     footerRow.append(forceBtn);
-    zone.append(answerForm, footerRow);
+    zone.append(answerForm, footerRow, inquiryReceipt);
     card.append(zone);
   } else if (!parts.length && r.actionZh) {
     const advice = node("div","","advice-zone");
@@ -2193,7 +2520,8 @@ function render(item,r) {
   if (!inquiry && (!parts.length || sent < parts.length)) {
     const dock = node("div","","revision-dock");
     const draftKey = revisionDraftKey(item);
-    const submitRevision = text => {
+    let revFactCheck = null;
+    const submitRevision = async text => {
       const revision = text.trim();
       if (!revision || item.busy || submit.disabled) return;
       dock.classList.remove("chips-open");
@@ -2201,8 +2529,14 @@ function render(item,r) {
       quickBtns.forEach(b => { b.disabled = true; });
       notice.textContent = "";
       notice.classList.add("hidden");
+      const explicitFact = revFactCheck?.checked
+        ? await saveDomainFact(activePrimaryDomain(item), revision, item.persona?.id)
+        : null;
+      if (explicitFact && (explicitFact.status === "saved" || explicitFact.status === "exists") && revFactCheck) {
+        revFactCheck.checked = false;
+      }
       const change = eventFor(item,"revision_requested",r,{instruction:revision});
-      enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change);
+      enqueue(item,parts.slice(sent).map(p=>p.zh).join("\n\n"),revision,false,change,{explicitFact});
     };
     const revisions = normalizeSuggestedRevisions(r.suggestedRevisions);
     const chips = revisions.length ? node("div","","quick-chips-popover") : null;
@@ -2274,8 +2608,19 @@ function render(item,r) {
     });
     form.onsubmit = e => { e.preventDefault(); submitRevision(input.value); };
     form.append(input,submit);
-    if (chips) dock.append(form,chips,notice);
-    else dock.append(form,notice);
+    let revFactBar = null;
+    if (activePrimaryDomain(item)) {
+      revFactBar = node("div", "", "fact-bar");
+      const toggle = node("label", "", "fact-toggle");
+      revFactCheck = document.createElement("input");
+      revFactCheck.type = "checkbox";
+      toggle.append(revFactCheck, node("span", "记住为业务事实"));
+      revFactBar.append(toggle);
+    }
+    dock.append(form);
+    if (revFactBar) dock.append(revFactBar);
+    if (chips) dock.append(chips);
+    dock.append(notice);
     card.append(dock);
   }
 
@@ -2521,6 +2866,8 @@ if ($("backgroundInput")) {
     const scope = backgroundScopeFor();
     activeBackgroundScope = scope;
     setBackgroundDraft(scope, e.target.value);
+    updateBgFactBar();
+    setBgFactReceipt("");
   });
   $("backgroundInput").addEventListener("keydown", e => {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -2529,8 +2876,31 @@ if ($("backgroundInput")) {
     }
   });
 }
-$("scanNowBtn").onclick = () => {
+if ($("bgSaveFactBtn")) {
+  $("bgSaveFactBtn").onclick = async () => {
+    const btn = $("bgSaveFactBtn");
+    const text = getBackgroundText();
+    if (!text || btn.disabled) return;
+    const domain = activePrimaryDomain();
+    if (!domain) {
+      setBgFactReceipt(formatMemoryReceipt({ explicit: { status: "no_domain" } }), "err");
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const firstCard = [...cards.values()][0];
+      const outcome = await saveDomainFact(domain, text, firstCard?.persona?.id);
+      const ok = outcome?.status === "saved" || outcome?.status === "exists";
+      if (ok && $("bgRememberFact")) $("bgRememberFact").checked = false;
+      setBgFactReceipt(formatMemoryReceipt({ explicit: outcome }), ok ? "ok" : "err");
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+$("scanNowBtn").onclick = async () => {
   if (loadingContext) return;
+  await flushCheckedBgFact();
   if (pendingReading) {
     if (reading?.ready && [...cards.values()].some(c => c.result) && pendingReading.messages.at(-1)?.role === "customer") {
       startNextRoundAnalysis(pendingReading, false);

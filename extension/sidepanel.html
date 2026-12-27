@@ -74,6 +74,14 @@
         </div>
         <div id="backgroundEditorWrap" class="context-bg-wrap">
           <textarea id="backgroundInput" class="context-bg-input" rows="2" maxlength="1200" placeholder="补充本轮背景（获焦即取消自动生成，下次生成时附带）…" aria-label="补充本轮背景"></textarea>
+          <div id="bgFactBar" class="fact-bar hidden">
+            <label class="fact-toggle">
+              <input type="checkbox" id="bgRememberFact">
+              <span>同时记住为业务事实</span>
+            </label>
+            <button type="button" id="bgSaveFactBtn" class="fact-save-btn hidden">直接记住</button>
+          </div>
+          <div id="bgFactReceipt" class="fact-receipt hidden" role="status"></div>
         </div>
       </section>
 

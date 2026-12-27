@@ -423,6 +423,64 @@ button:disabled { opacity: 0.48; cursor: default; box-shadow: none; }
   border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
+.fact-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.fact-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--supporting);
+  cursor: pointer;
+  user-select: none;
+}
+.fact-toggle input {
+  margin: 0;
+  width: 12px;
+  height: 12px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.fact-toggle:hover {
+  color: var(--ink);
+}
+.fact-save-btn {
+  padding: 1px 7px;
+  font-size: 11px;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.fact-save-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.fact-save-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.fact-receipt {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--supporting);
+  line-height: 1.35;
+}
+.fact-receipt.is-ok {
+  color: #15803d;
+}
+.fact-receipt.is-err {
+  color: #b91c1c;
+}
+@media (prefers-color-scheme: dark) {
+  .fact-receipt.is-ok { color: #4ade80; }
+  .fact-receipt.is-err { color: #f87171; }
+}
 
 /* Contextual Site Actions & Status Strip */
 .site-actions {
@@ -714,7 +772,7 @@ button:disabled { opacity: 0.48; cursor: default; box-shadow: none; }
 .inquiry-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 6px;
 }
 
@@ -1908,6 +1966,26 @@ input:not([type="checkbox"]), textarea, select {
   color: var(--secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.companion-ask {
+  justify-self: start;
+}
+.companion-reply-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.companion-original {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  user-select: text;
+}
+.companion-meaning {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 5px;
 }
 .companion-reply-label {
   font-size: 10.5px;

@@ -1,0 +1,10 @@
+{
+  "engine": "root:/engine",
+  "extension": "root:/extension",
+  "docs": "root:/docs",
+  "local": "root:/local",
+  "domains": "local:/domains",
+  "personas": "local:/personas",
+  "sites": "local:/sites",
+  "data": "local:/data"
+}

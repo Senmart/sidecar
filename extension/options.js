@@ -196,8 +196,12 @@ function formatHistoryDuration(ms) {
 }
 
 function historyModeLabel(mode) {
-  const map = { reply: "拟回复", translate: "翻译", perspectives: "陪逛视角", lens: "只读视角" };
+  const map = { reply: "拟回复", translate: "翻译", perspectives: "陪逛视角", lens: "只读视角", consolidate: "记忆整理" };
   return map[mode] || mode || "调用";
+}
+function historyRouteLabel(route) {
+  const map = { domain_fact: "业务事实", domain_rule: "业务口径", voice: "个人语气", source_patch: "待审修订", ephemeral: "仅限本轮" };
+  return map[route] || route || "";
 }
 
 function historyStatusLabel(status) {
@@ -295,7 +299,8 @@ function renderHistoryList() {
     top.append(left, right);
     summary.append(top);
 
-    const snippetText = (item.incomingZh || item.incomingText || item.finalZh || item.error || "（无正文摘要）").replace(/\s+/g, " ").trim();
+    const consolidateSnippet = item.mode === "consolidate" ? [historyRouteLabel(item.lessonRoute), item.styleLesson || item.incomingText].filter(Boolean).join(" · ") : "";
+    const snippetText = (consolidateSnippet || item.incomingZh || item.incomingText || item.finalZh || item.error || "（无正文摘要）").replace(/\s+/g, " ").trim();
     summary.append(makeEl("div", snippetText, "history-snippet"));
 
     if (Array.isArray(item.attentionKeywords) && item.attentionKeywords.length) {
@@ -333,11 +338,17 @@ function renderHistoryList() {
       ].filter(Boolean);
       body.append(makeHistoryBlock("思考与编排", thinkLines.join("\n")));
     }
+    if (item.lessonRoute || item.styleLesson) {
+      const label = historyRouteLabel(item.lessonRoute);
+      body.append(makeHistoryBlock("记忆归档结果", [label ? `归属：${label}` : "", item.styleLesson].filter(Boolean).join("\n")));
+    }
     if (Array.isArray(item.perspectiveReactions) && item.perspectiveReactions.length) {
       const lines = item.perspectiveReactions.map(pr => {
         const head = `${pr.name || pr.id}${pr.emotionZh ? ` [${pr.emotionZh}]` : ""}`;
         const kw = pr.attentionKeywords?.length ? `（关注：${pr.attentionKeywords.join("、")}）` : "";
-        const reply = pr.wouldReplyZh ? `\n  会回：${pr.wouldReplyZh}` : "";
+        const reply = pr.wouldReplyTarget
+          ? `\n  原文：${pr.wouldReplyTarget}` + (pr.wouldReplyZh && pr.wouldReplyZh !== pr.wouldReplyTarget ? `\n  中文：${pr.wouldReplyZh}` : "")
+          : pr.wouldReplyZh ? `\n  会回：${pr.wouldReplyZh}` : "";
         return `${head}${kw}：${pr.roastZh || pr.insightZh || ""}${reply}`;
       });
       body.append(makeHistoryBlock(`其他视角（${item.perspectiveReactions.length} 位）`, lines.join("\n\n")));

@@ -30,10 +30,10 @@ test("remote advisor output and failed attempts survive offline until the compan
   };
   t.after(() => { delete navigator.locks; delete globalThis.chrome; });
   await import("../../extension/background.js");
-  const send = () => new Promise(resolve => {
+  const send = (conversation = {task:"perspectives", text:'apiKey="request-secret"'}) => new Promise(resolve => {
     const sender = {id:"fixture", url:chrome.runtime.getURL("sidepanel.html")};
     const payload = {
-      conversation: {task:"perspectives", text:'apiKey="request-secret"'},
+      conversation,
       settings: {remoteToken:"header-secret"}
     };
     assert.ok(onMessage({type:"REMOTE_ANALYZE", payload}, sender, resolve));
@@ -59,4 +59,15 @@ test("remote advisor output and failed attempts survive offline until the compan
   assert.equal(succeeded.model, "fixture-model");
   assert.equal(sent.find(event => event.status === "failed").httpStatus, 503);
   assert.equal(sent.filter(event => event.status === "started").length, 2);
+
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const [{content}] = JSON.parse(options.body).messages;
+    assert.match(content, /直接使用输入的页面译文 incomingZh，输出省略该字段/);
+    return new Response(JSON.stringify({
+      choices: [{message: {content: JSON.stringify({incomingPointCount: 1})}}]
+    }));
+  });
+  const reply = await send({incomingZh: "页面提供的来信译文"});
+  assert.equal(reply.ok, true);
+  assert.equal(reply.data.incomingZh, "页面提供的来信译文");
 });

@@ -111,7 +111,7 @@ sidecar/
   ```sh
   python3 engine/bridge/server.py
   ```
-  扩展自动连接 `127.0.0.1:8791`（默认 `gpt-6.2-sol` · `low` · `ultrafast`），支持本地 SQLite 记忆沉淀、`/style-rule` 长期风格落盘与 `local/domains/` 领域检索。
+  扩展自动连接 `127.0.0.1:8791`（默认 `gpt-6.2-sol` · `low`，实时拟稿用极速档，后台反馈整理用标准档），支持本地 SQLite 记忆沉淀、`/style-rule` 长期风格落盘与 `local/domains/` 领域检索。
 - **方式 B · 仅用远端 API（零本地进程）**：
   在引导页或齿轮设置的「远端兜底」中选择 **OpenAI 兼容接口** 或 **Gemini**，填入 API Key 即可开箱使用（密钥仅保存在当前 Chrome 扩展本地存储）。
 

@@ -2,6 +2,7 @@ import base64
 import json
 import sqlite3
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import tempfile
@@ -353,6 +354,44 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(len(result["perspectiveReactions"]), 1)
             self.assertEqual(result["highValueHooks"][0]["author"], "路人甲")
 
+    def test_chat_companion_reacts_until_asked_for_an_original(self):
+        request = {"privateChat": True, "persona": {"id": "me"},
+                   "messages": [{"role": "customer", "text": "А завтра?"}],
+                   "perspectives": [{"id": "guest", "name": "同伴"}]}
+        row = {"id": "guest", "name": "同伴", "roastZh": "他问的是明天呀。", "attentionKeywords": []}
+
+        def run(args, cwd, **kwargs):
+            role = (Path(cwd) / "role.md").read_text()
+            schema = json.loads((Path(cwd) / "schema.json").read_text())["properties"]
+            item = schema["perspectiveReactions"]["items"]
+            answer = {"perspectiveReactions": [row]}
+            if request.get("task"):
+                self.assertEqual(list(schema), ["perspectiveReactions"])
+                self.assertNotIn("逐项漏答检查", role)
+                self.assertNotIn("认知卡片", role)
+                self.assertIn("wouldReplyTarget", role)
+                self.assertIn("对方语言", role)
+            else:
+                self.assertIn("逐项漏答检查", role)
+                self.assertNotIn("wouldReplyZh", role)
+                answer.update(incomingZh="那明天呢？", incomingPointCount=1, finalZh="好。", targetText="Да.")
+            self.assertEqual(set(item["properties"]), set(row))
+            self.assertEqual(set(item["required"]), set(row))
+            (Path(cwd) / "answer.json").write_text(json.dumps(answer))
+            return subprocess.CompletedProcess(args, 0, stdout="")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"SIDECAR_DATA_DIR": tmp}), \
+             patch.object(server, "isolated_home"), patch.object(server.shutil, "which", return_value="codex"), \
+             patch.object(server.subprocess, "run", side_effect=run):
+            self.assertEqual(server.generate({"conversation": request})["targetText"], "Да.")
+            request.pop("persona")
+            request["task"] = "perspectives"
+            row.update(wouldReplyZh="明天几点方便？", wouldReplyTarget="Во сколько завтра удобно?")
+            with patch.object(store, "retrieve_core_context", side_effect=AssertionError("主稿语料")):
+                result = server.generate({"conversation": request})
+            history = store._summarize_model_call({"response": result})
+            self.assertEqual(history["perspectiveReactions"][0]["wouldReplyTarget"], row["wouldReplyTarget"])
+
     def test_generate_perspectives_only_task_uses_minimal_schema(self):
         payload = {
             "conversation": {
@@ -430,14 +469,17 @@ class BridgeTests(unittest.TestCase):
 
     def test_generate_passes_non_empty_background_and_strips_blank_background(self):
         captured = []
+        output_fields = []
 
         def run(args, **kwargs):
             captured.append(json.loads(kwargs["input"]))
+            schema = Path(args[args.index("--output-schema") + 1])
+            output_fields.append(json.loads(schema.read_text())["properties"])
             output = Path(args[args.index("-o") + 1])
-            output.write_text(json.dumps({
-                "incomingZh": "乱序三条诉求：发票、部署周期、今天演示测试账号及是否支持私有部署",
-                "incomingPointCount": 4,
-            }, ensure_ascii=False))
+            answer = {"incomingPointCount": 4}
+            if "incomingZh" in output_fields[-1]:
+                answer["incomingZh"] = "模型生成的来信译文"
+            output.write_text(json.dumps(answer, ensure_ascii=False))
             return type("Result", (), {"returncode": 0})()
 
         base_messages = [
@@ -451,20 +493,24 @@ class BridgeTests(unittest.TestCase):
              patch.object(server.store, "read_guidance", return_value=""), \
              patch.object(server.shutil, "which", return_value="codex"), \
              patch.object(server.subprocess, "run", side_effect=run):
-            server.generate({"conversation": {
+            generated = server.generate({"conversation": {
                 "messages": base_messages,
                 "persona": {"id": "me"},
                 "background": "   \n\t  ",
             }})
-            server.generate({"conversation": {
+            reused = server.generate({"conversation": {
                 "messages": base_messages,
                 "persona": {"id": "me"},
                 "background": "  支持私有部署，测试账号今天可开，专票正常开具  ",
+                "incomingZh": "页面提供的来信译文",
             }})
 
         self.assertNotIn("background", captured[0])
         self.assertEqual(captured[1]["background"], "支持私有部署，测试账号今天可开，专票正常开具")
         self.assertEqual(len(captured[1]["messages"]), 3)
+        self.assertEqual(generated["incomingZh"], "模型生成的来信译文")
+        self.assertNotIn("incomingZh", output_fields[1])
+        self.assertEqual(reused["incomingZh"], "页面提供的来信译文")
 
 
     def test_slotted_prefs_routing_and_prefs_version(self):
@@ -548,6 +594,53 @@ class BridgeTests(unittest.TestCase):
                 self.assertNotIn("老口径：统一原价。", rules_after)
                 self.assertEqual(store.resolve_source_patch(p3["id"], "dismiss", domain="acme", base_dir=data_dir)["status"], "dismissed")
                 self.assertNotIn("不采纳的建议", (biz / "RULES.md").read_text(encoding="utf-8"))
+
+    def test_recall_keeps_history_without_learning_guesses(self):
+        question = "我跟你说过多少次了，婉拒的要干嘛？"
+        for text in (question, "我之前怎么说的？", "还记得我上次的要求吗？"):
+            self.assertTrue(store.is_recall(text))
+        self.assertFalse(store.is_recall("首轮婉拒时附价目表。"))
+        with tempfile.TemporaryDirectory() as tmp:
+            event = {"id": "recall", "kind": "revision_completed", "domain": "demo",
+                     "persona": "me", "instruction": question,
+                     "draft": {"lessonRoute": "domain_rule", "styleLesson": "只致谢。"}}
+            self.assertTrue(store.record_journal_event(event, base_dir=tmp))
+            self.assertFalse(store.record_journal_event(event, base_dir=tmp))
+            self.assertFalse(server.should_consolidate_event(event))
+            self.assertFalse(store.domain_prefs_file("demo", tmp).exists())
+            with self.assertRaises(ValueError):
+                store.record_domain_fact(question, domain="demo", base_dir=tmp)
+            for dom, who in (("demo", "me"), ("other", "me"), ("demo", "other")):
+                store.record_journal_event(dict(event, id=dom+who, domain=dom, persona=who,
+                    instruction="首轮婉拒时附价目表。" + dom + who, draft={}), base_dir=tmp)
+            self.assertEqual(store.prior_corrections("demo", "me", question, tmp),
+                             ["首轮婉拒时附价目表。demome"])
+
+    def test_confirmed_rules_survive_ranking_and_revision(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {
+            "SIDECAR_DOMAINS_DIR": tmp + "/domains", "SIDECAR_DATA_DIR": tmp + "/data"
+        }):
+            root = store.domain_dir("demo")
+            root.mkdir(parents=True)
+            store.domain_facts_file("demo").write_text("\n".join(f"- plan {i}" for i in range(35)))
+            before = store.prefs_version("me", "demo")
+            (root / "confirmed-rules.md").write_text("首次婉拒时附价格链接。")
+            self.assertNotEqual(before, store.prefs_version("me", "demo"))
+            self.assertFalse(store.confirmed_rules("other"))
+            def run(args, **kwargs):
+                sent = json.loads(kwargs["input"])
+                self.assertEqual(sent["confirmedRules"], "首次婉拒时附价格链接。")
+                self.assertLessEqual(len(sent["domainFacts"].splitlines()), 10)
+                Path(args[args.index("-o")+1]).write_text(json.dumps({
+                    "incomingZh":"暂不增加供应商", "incomingPointCount":1,
+                    "lessonRoute":"domain_rule", "styleLesson":"只致谢。"}))
+                return subprocess.CompletedProcess(args, 0)
+            with patch.object(server, "isolated_home"), patch.object(server.shutil, "which", return_value="codex"), patch.object(server.subprocess, "run", side_effect=run):
+                result = server.generate({"conversation": {"domain":"demo", "persona":{"id":"me"},
+                    "messages":[{"role":"customer", "text":"Our plan is sufficient."}],
+                    "revision":"我之前怎么说的？"}})
+            self.assertEqual(result["lessonRoute"], "ephemeral")
+            self.assertEqual(result["styleLesson"], "")
 
     def test_generate_injects_slotted_prefs_and_role_priority(self):
         self.assertIn("优先级裁决", server.ROLE)
@@ -1082,6 +1175,119 @@ class BridgeTests(unittest.TestCase):
                 }, base_dir=data_dir, domains_dir=domains_dir)
             self.assertEqual(res["route"], "voice")
             self.assertIn("直接给结论", store.read_slotted_prefs("rational", domain="general", base_dir=data_dir)["voicePrefs"])
+
+    def test_domain_facts_unbounded_dedupe_retrieval_and_prefs_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            domains_dir = Path(tmp) / "domains"
+            (domains_dir / "acme").mkdir(parents=True)
+            v0 = store.prefs_version("me", "acme", base_dir=data_dir, domains_dir=domains_dir)
+            long_fact = "Canvas 不额外收费，" + ("仅按实际调用计费。" * 35)
+            self.assertGreater(len(long_fact), 260)
+            self.assertTrue(store.record_domain_fact(long_fact, domain="acme", base_dir=data_dir, domains_dir=domains_dir))
+            self.assertFalse(store.record_domain_fact(long_fact.lower(), domain="acme", base_dir=data_dir, domains_dir=domains_dir))
+            v1 = store.prefs_version("me", "acme", base_dir=data_dir, domains_dir=domains_dir)
+            self.assertNotEqual(v0, v1)
+            inline = store.retrieve_domain_facts(["acme"], "无关词", base_dir=data_dir, domains_dir=domains_dir)
+            self.assertIn("Canvas 不额外收费", inline)
+            for idx in range(26):
+                self.assertTrue(store.record_domain_fact(f"常规产品说明条目 {idx}", domain="acme", base_dir=data_dir, domains_dir=domains_dir))
+            all_facts = store.read_domain_facts("acme", base_dir=data_dir, domains_dir=domains_dir)
+            self.assertEqual(len(all_facts), 27)
+            ranked = store.retrieve_domain_facts(["acme"], "Canvas 收费吗", base_dir=data_dir, domains_dir=domains_dir)
+            self.assertIn("Canvas 不额外收费", ranked.splitlines()[0])
+            outcome = {}
+            with patch.dict("os.environ", {"SIDECAR_DOMAINS_DIR": str(domains_dir)}):
+                inserted = store.record_journal_event({
+                    "id": "evt-fact-1",
+                    "kind": "revision_completed",
+                    "domain": "acme",
+                    "persona": "me",
+                    "draft": {"lessonRoute": "domain_fact", "styleLesson": "接口调用无需代理可直接连接。"},
+                }, base_dir=data_dir, outcome=outcome)
+            self.assertTrue(inserted)
+            self.assertEqual(outcome, {"route": "domain_fact", "text": "接口调用无需代理可直接连接。", "inserted": True})
+            self.assertIn("- 接口调用无需代理可直接连接。", store.read_domain_facts("acme", base_dir=data_dir, domains_dir=domains_dir))
+
+    def test_concurrent_domain_fact_saves_keep_each_fact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = [f"并发保存的业务事实 {index}" for index in range(20)]
+
+            def save(fact):
+                return store.record_domain_fact(fact, domain="demo", base_dir=tmp)
+
+            with ThreadPoolExecutor(max_workers=8) as workers:
+                self.assertTrue(all(workers.map(save, facts)))
+            self.assertCountEqual(
+                store.read_domain_facts("demo", base_dir=tmp),
+                [f"- {fact}" for fact in facts],
+            )
+
+    def test_rules_md_truncation_widened_to_6000(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dom = Path(tmp) / "acme"
+            dom.mkdir(parents=True)
+            (dom / "domain.json").write_text(json.dumps({"id": "acme", "name": "Acme", "rulesFile": "RULES.md"}), encoding="utf-8")
+            marker_mid = "MARKER_AT_4200"
+            marker_end = "MARKER_PAST_6200"
+            content = ("规则" * 2100) + marker_mid + ("说明" * 1100) + marker_end
+            (dom / "RULES.md").write_text(content, encoding="utf-8")
+            with patch.dict("os.environ", {"SIDECAR_DOMAINS_DIR": tmp}):
+                ctx = store.retrieve_domain_context("acme", "规则", domains_dir=Path(tmp))
+            self.assertIn(marker_mid, ctx.get("rules", ""))
+            self.assertNotIn(marker_end, ctx.get("rules", ""))
+
+    def test_consolidate_domain_fact_and_audit_logging_success_and_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            domains_dir = Path(tmp) / "domains"
+            (domains_dir / "acme").mkdir(parents=True)
+
+            def fake_ok(args, **kwargs):
+                self.assertIn('service_tier="default"', args)
+                out_path = Path(args[args.index("-o") + 1])
+                out_path.write_text(json.dumps({
+                    "route": "domain_fact",
+                    "summary": "记录数据留存口径",
+                    "factText": "不保存请求内容，也不会用于模型训练。",
+                    "updatedSlotText": "",
+                    "patchTarget": "",
+                    "patchOld": "",
+                    "patchNew": "",
+                }, ensure_ascii=False), encoding="utf-8")
+                stdout = json.dumps({"type": "turn.completed", "usage": {"input_tokens": 120, "output_tokens": 30}}) + "\n"
+                return type("Result", (), {"returncode": 0, "stdout": stdout, "stderr": ""})()
+
+            event = {
+                "kind": "inquiry_answered",
+                "persona": "me",
+                "domain": "acme",
+                "sourceText": "你们会用请求数据训练模型吗？",
+                "answerText": "不保存请求内容，也不会用于训练。",
+            }
+            with patch.dict("os.environ", {"SIDECAR_DATA_DIR": str(data_dir), "SIDECAR_DOMAINS_DIR": str(domains_dir)}), \
+                 patch.object(server, "isolated_home"), \
+                 patch.object(server.shutil, "which", return_value="codex"):
+                with patch.object(server.subprocess, "run", side_effect=fake_ok):
+                    res = server.consolidate_feedback_event(event, base_dir=data_dir, domains_dir=domains_dir)
+                self.assertEqual(res["route"], "domain_fact")
+                self.assertIn("- 不保存请求内容，也不会用于模型训练。", store.read_domain_facts("acme", base_dir=data_dir, domains_dir=domains_dir))
+
+                def fake_fail(args, **kwargs):
+                    return type("Result", (), {"returncode": 1, "stdout": "", "stderr": "auth expired"})()
+
+                with patch.object(server.subprocess, "run", side_effect=fake_fail):
+                    self.assertIsNone(server.consolidate_feedback_event(event, base_dir=data_dir, domains_dir=domains_dir))
+
+                with patch.object(server.subprocess, "run", side_effect=server.subprocess.TimeoutExpired(cmd="codex", timeout=45)):
+                    self.assertIsNone(server.consolidate_feedback_event(event, base_dir=data_dir, domains_dir=domains_dir))
+
+            calls = store.list_model_calls(mode="consolidate", limit=10, base_dir=data_dir)["items"]
+            self.assertEqual({c["tier"] for c in calls}, {"default"})
+            statuses = {c["status"]: c for c in calls}
+            self.assertEqual(set(statuses.keys()), {"succeeded", "failed", "timeout"})
+            self.assertEqual(statuses["succeeded"]["usage"]["inputTokens"], 120)
+            self.assertIn("auth expired", statuses["failed"]["error"])
 
 
 if __name__ == "__main__":

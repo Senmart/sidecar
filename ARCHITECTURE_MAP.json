@@ -1,0 +1,256 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-18",
+  "root": {
+    "id": "root",
+    "label": "Sidecar",
+    "version": "v0.4.4",
+    "desc": "Chrome 侧栏双语表达副驾与同屏陪逛伙伴：通用 MV3 扩展、零依赖 Python 本机伴侣与三层个人自定义隔离区。"
+  },
+  "groups": [
+    {
+      "id": "g-ext",
+      "label": "Chrome MV3 通用扩展",
+      "desc": "位于 extension/，严禁硬编码私人业务或特定私域站点，打包产物须通过双层防泄露校验。",
+      "modules": [
+        {
+          "id": "m-dom",
+          "label": "网页感知与安全填入",
+          "entry": "extension/content.js · site-adapters.js · page-images.mjs",
+          "desc": "按站点配置解释公域社区与私域会话 DOM，支持驻留触发与防串窗校验。",
+          "leaves": [
+            {
+              "id": "l-dom-extract",
+              "label": "公域与私域双模式抓取",
+              "desc": "公域读帖子卡片、作者简介与楼中楼讨论串；私域完整保留时序消息与收发方向。",
+              "items": [
+                "私域会话不做水评过滤，统计来信要点数防漏答",
+                "支持读图预热与按站点切换高价值自动、开页自动或仅手动",
+                "点击评论回复自动联动焦点，支持一键切回回主帖"
+              ]
+            },
+            {
+              "id": "l-dom-fill",
+              "label": "防串窗填入与发送边界",
+              "desc": "填入前严格核对目标会话，草稿仅填回输入框交本人审定发出。",
+              "items": [
+                "校验会话路径与最新消息哈希，切窗后拒绝错填",
+                "支持分段话术追踪，默认绝不未经确认直接代发"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "m-panel",
+          "label": "同屏侧栏工作台",
+          "entry": "extension/sidepanel.js · draft-session.mjs · result-cache.mjs",
+          "desc": "上半屏个人分身双语拟稿与追问，下半屏按相关度呈现名人陪逛参谋视角。",
+          "leaves": [
+            {
+              "id": "l-panel-draft",
+              "label": "分身拟稿、追问与快捷微调",
+              "desc": "信息不足时先向使用者追问事实，不为了凑稿凭空补造承诺或背景。",
+              "items": [
+                "支持补充背景、标记转交、快捷改写建议或输入一句中文重写",
+                "自带 24 小时结果缓存，避免切页重复消耗推理额度"
+              ]
+            },
+            {
+              "id": "l-panel-companions",
+              "label": "五类名人陪逛席与借角度改写",
+              "desc": "内置系统破局、商业逆向、高情商表达、个体杠杆、常识底线五类只读思维基线。",
+              "items": [
+                "支持勾选 0 至 3 位同屏参谋，一键借该视角重写我的草稿",
+                "高价值洞察支持一键沉淀入本地认知库"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "m-options",
+          "label": "推理路由与设置中心",
+          "entry": "extension/background.js · bridge.mjs · options.js · setup.mjs",
+          "desc": "提供本机伴侣优先加远端 API 兜底的双通道推理路由，以及首次建档与历史统计。",
+          "leaves": [
+            {
+              "id": "l-opt-router",
+              "label": "本机优先与远端 API 自动兜底",
+              "desc": "优先连接 127.0.0.1:8791 本机伴侣，未启动时可回落至 OpenAI 兼容或 Gemini 接口。",
+              "items": [
+                "单次请求联合返回分身主稿、参谋反应与高能评论切口",
+                "远端密钥仅保存在当前浏览器扩展本地存储，不进代码库"
+              ]
+            },
+            {
+              "id": "l-opt-admin",
+              "label": "三步建档、资料管理与调用历史",
+              "desc": "支持粘贴 3 至 5 条真实回复生成初始语气，统一管理站点、人设与业务包。",
+              "items": [
+                "可在线审阅话术与风格修订建议，一键重启本机伴侣",
+                "记录历次调用状态、生成结果与服务端返回的真实用量"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g-engine",
+      "label": "本机伴侣与表达引擎",
+      "desc": "位于 engine/，仅依赖 Python 3.11+ 标准库，负责本地推理调度、记忆沉淀与纯净打包。",
+      "modules": [
+        {
+          "id": "m-bridge",
+          "label": "零依赖 HTTP 伴侣与存储",
+          "entry": "engine/bridge/server.py · store.py · path_aliases.py",
+          "desc": "监听本机 8791 端口，调度 Codex CLI 推理并读写 SQLite 记忆库与领域资料。",
+          "leaves": [
+            {
+              "id": "l-br-infer",
+              "label": "Codex CLI 极速与标准双档调度",
+              "desc": "按实时拟稿与后台反馈整理区分服务档位，兼顾首屏响应与归纳质量。",
+              "items": [
+                "默认采用低思考强度与极速档处理同屏实时拟稿",
+                "内置项目独立短路径解析器定位 engine:/ 与 data:/"
+              ]
+            },
+            {
+              "id": "l-br-store",
+              "label": "SQLite 记忆与业务口径检索",
+              "desc": "持久化对话草稿、实际发出差异、认知卡片与按需挂载的业务资料检索。",
+              "items": [
+                "对比拟稿与最终发出文本，自动提炼风格规则与业务口径修订",
+                "拟稿时读取当前业务的固定规则，独立于自动总结。回问旧要求时按业务和身份检索修改原话，不写入新规则。"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "m-core-runner",
+          "label": "去 AI 腔内核、巡航与纯净打包",
+          "entry": "engine/core/ · engine/runner/ · engine/scripts/pack-extension.sh",
+          "desc": "执行表达后处理、受控巡航边界守卫，以及发布前的私有数据零泄露校验。",
+          "leaves": [
+            {
+              "id": "l-cr-style",
+              "label": "表达记忆摄取与去 AI 腔后处理",
+              "desc": "压除常见套话与过度铺垫，贴合个人分身真实句式与用词习惯。",
+              "items": [
+                "支持从人工手改痕迹持续增量校准语气规则"
+              ]
+            },
+            {
+              "id": "l-cr-pack",
+              "label": "受控巡航守卫与双层防泄露打包",
+              "desc": "巡航严格遵守授权互动工作流；打包至 engine/dist 时强制阻断私有文件混入。",
+              "items": [
+                "pack-extension.sh 双重校验 local/sites 与 local/domains 私有隔离",
+                "交付扩展时同步 VERSION、CHANGELOG.md 与 extension/manifest.json"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g-local",
+      "label": "local 三层自定义隔离区",
+      "desc": "位于 local/，除标配小红书公开示例外全部受 .gitignore 隔离，实现本地同框与开源纯净。",
+      "modules": [
+        {
+          "id": "m-local-sites",
+          "label": "站点适配层 sites",
+          "entry": "local/sites/ · docs/SITE_ADAPTER_PROMPT.md",
+          "desc": "一站点一 JSON 文件，仅声明选择器抓取与输入框填入规则，不含任何业务话术。",
+          "leaves": [
+            {
+              "id": "l-ls-spec",
+              "label": "标配示例与自定义站点生成",
+              "desc": "随仓仅保留 xiaohongshu.json 公开示例，其余私域或个人站点本地独立存放。",
+              "items": [
+                "支持通过侧栏内置提示词让 Agent 为任意网页生成专属站点适配"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "m-local-personas",
+          "label": "人设风格层 personas",
+          "entry": "local/personas/",
+          "desc": "一人设一文件，管理个人数字分身语气基线与可选自定义陪逛视角。",
+          "leaves": [
+            {
+              "id": "l-lp-tone",
+              "label": "个人分身与风格增量沉淀",
+              "desc": "隔离保存个人真实语料、禁忌词与句式偏好，不随通用代码分发。",
+              "items": [
+                "可跨多个站点复用同一人设，也可按公私域切换不同表达分身"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "m-local-domains",
+          "label": "业务资料包与运行底库",
+          "entry": "local/domains/ · local/data/core/",
+          "desc": "封装纯业务话术、规则、附件与默认关联域名，运行期修订直接沉淀在各自 runtime 目录。",
+          "leaves": [
+            {
+              "id": "l-ld-pack",
+              "label": "跨站点业务包挂载与 runtime 沉淀",
+              "desc": "通过 defaultOrigins 自动关联目标站点，也可在侧栏手动切换挂载任意业务包。",
+              "items": [
+                "每个业务包的待审口径修订与归档独立存于 local/domains/<name>/runtime",
+                "全局认知库 insights.md 与 sidecar.sqlite3 统一收口于 local/data/core"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "id": "rel-dom-panel",
+      "from": "m-dom",
+      "to": "m-panel",
+      "label": "输送页面与时序会话上下文",
+      "arc_offset": 38
+    },
+    {
+      "id": "rel-panel-opt",
+      "from": "m-panel",
+      "to": "m-options",
+      "label": "发起单次多角色联合请求",
+      "arc_offset": 38
+    },
+    {
+      "id": "rel-opt-bridge",
+      "from": "m-options",
+      "to": "m-bridge",
+      "label": "本机 8791 优先调度与回传",
+      "arc_offset": 72
+    },
+    {
+      "id": "rel-sites-dom",
+      "from": "m-local-sites",
+      "to": "m-dom",
+      "label": "按域名注入选择器规则",
+      "arc_offset": 106
+    },
+    {
+      "id": "rel-personas-bridge",
+      "from": "m-local-personas",
+      "to": "m-bridge",
+      "label": "挂载分身语气与微调回写",
+      "arc_offset": 84
+    },
+    {
+      "id": "rel-domains-bridge",
+      "from": "m-local-domains",
+      "to": "m-bridge",
+      "label": "按需挂载业务口径与沉淀修订",
+      "arc_offset": 134
+    }
+  ]
+}

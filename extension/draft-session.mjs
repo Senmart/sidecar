@@ -152,3 +152,69 @@ export function cancelAutoGeneration({
   onNextRoundCancelled();
   return { cancelledQueued, cancelledInFlight };
 }
+
+export function needsPageTranslationWait({
+  automatic = false,
+  isChat = false,
+  hasThread = false,
+  text = "",
+  zh = "",
+  waitedMs = 0,
+  maxWaitMs = 6000
+} = {}) {
+  if (!automatic) return false;
+  if (!isChat && !hasThread) return false;
+  if (typeof zh === "string" && zh.trim()) return false;
+  if (waitedMs >= maxWaitMs) return false;
+  const raw = typeof text === "string" ? text.trim() : "";
+  if (!raw) return false;
+  const stripped = raw
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\bwww\.\S+/gi, " ")
+    .replace(/\S+@\S+\.\S+/g, " ");
+  const letters = stripped.match(/\p{L}/gu) || [];
+  if (letters.length < 4) return false;
+  const cjk = stripped.match(/[\u4e00-\u9fff]/g) || [];
+  const hasKanaOrHangul = /[\u3040-\u30ff\uac00-\ud7af]/.test(stripped);
+  if (!hasKanaOrHangul && cjk.length >= 2 && cjk.length / letters.length >= 0.3) return false;
+  return true;
+}
+
+export function formatMemoryReceipt({
+  explicit = null,
+  savedMemory = null,
+  consolidationQueued = false,
+  historyPending = false,
+  fallbackRoute = "",
+  fallbackLearned = false
+} = {}) {
+  const parts = [];
+  if (explicit?.status === "saved") parts.push("已记住业务事实，下句生效");
+  else if (explicit?.status === "exists") parts.push("这条业务事实之前已记过");
+  else if (explicit?.status === "no_domain") parts.push("当前未匹配业务资料，未写入事实");
+  else if (explicit?.status === "error") parts.push("业务事实保存失败，请检查本机伴侣");
+
+  if (historyPending) {
+    parts.push("修改记录待同步");
+    return parts.join(" · ");
+  }
+
+  const route = String(savedMemory?.route || (fallbackLearned ? fallbackRoute : "")).trim();
+  const skipDupFact = Boolean(explicit && (explicit.status === "saved" || explicit.status === "exists") && route === "domain_fact");
+  if (route && !skipDupFact) {
+    if (route === "domain_fact") {
+      parts.push(savedMemory?.inserted === false ? "这条业务事实之前已记过" : "已记住业务事实，下句生效");
+    } else if (route === "voice") {
+      parts.push("已记住你的语气，下句生效");
+    } else if (route === "domain_rule") {
+      parts.push("已记住业务规则，下句生效");
+    } else if (route === "source_patch") {
+      parts.push("已生成话术更新建议");
+    } else if (fallbackLearned) {
+      parts.push("风格已记住，下句生效");
+    }
+  } else if (!explicit && consolidationQueued) {
+    parts.push("已记录，后台整理中");
+  }
+  return parts.join(" · ");
+}
